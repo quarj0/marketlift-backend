@@ -503,6 +503,36 @@ def deployment_readiness_items() -> list[ReadinessItem]:
         )
     )
 
+    # Buyer checkout is independent of seller-plan and promotion billing.
+    # Surface its launch gate explicitly so the admin never confuses a configured
+    # Paystack/Mercado Pago market with a live Stripe Connect checkout.
+    from commerce.flags import stripe_commerce_ready
+
+    buyer_commerce_enabled = bool(
+        getattr(settings, "MARKETLIFT_COMMERCE_ENABLED", False)
+    )
+    buyer_commerce_ready = stripe_commerce_ready()
+    items.append(
+        _item(
+            "buyer_commerce",
+            "Buyer checkout (Stripe Connect)",
+            "Payments",
+            buyer_commerce_ready,
+            required=False,
+            warning=True,
+            message=(
+                "Buyer checkout is enabled with Stripe and both webhook secrets configured."
+                if buyer_commerce_ready
+                else (
+                    "Buyer checkout is globally disabled."
+                    if not buyer_commerce_enabled
+                    else "Buyer checkout is enabled but Stripe Connect configuration is incomplete."
+                )
+            ),
+            hint="Configure the Stripe secret key, payment and Connect webhook secrets, then explicitly enable MARKETLIFT_COMMERCE_ENABLED after an end-to-end test.",
+        )
+    )
+
     identity_enabled = bool(
         getattr(settings, "MARKETLIFT_IDENTITY_VERIFICATION_ENABLED", False)
     )

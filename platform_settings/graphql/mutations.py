@@ -9,7 +9,10 @@ from marketlift.graphql.errors import not_found_error, validation_error
 from marketlift.markets.profiles import get_market_profile
 from payments.models import Payment
 from platform_settings.readiness import market_readiness
-from platform_settings.services import invalidate_all_sessions as invalidate_sessions
+from platform_settings.services import (
+    invalidate_all_sessions as invalidate_sessions,
+    validate_listing_image_limits,
+)
 from platform_settings.models import (
     Market,
     PlatformConfiguration,
@@ -43,6 +46,7 @@ _EDITABLE_FIELDS = (
     "automated_listing_flagging",
     "seller_verification_required",
     "default_listing_duration_days",
+    "min_listing_images",
     "max_listing_images",
     "high_risk_threshold",
     "admin_email_operational_alerts",
@@ -87,10 +91,10 @@ class PlatformSettingsMutation:
                 raise ValidationError(
                     "Listing duration must be between 1 and 3650 days."
                 )
-            if not 1 <= config.max_listing_images <= 50:
-                raise ValidationError(
-                    "Maximum listing images must be between 1 and 50."
-                )
+            validate_listing_image_limits(
+                minimum=config.min_listing_images,
+                maximum=config.max_listing_images,
+            )
             if not 0 <= config.high_risk_threshold <= 100:
                 raise ValidationError("High-risk threshold must be between 0 and 100.")
             config.full_clean(exclude=("id", "singleton_key"))

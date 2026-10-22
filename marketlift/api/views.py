@@ -78,10 +78,15 @@ def market_profile(request):
         ),
         public_profile(active),
     )
+    config = PlatformConfiguration.load()
     return Response(
         {
             "active": active_payload,
             "enabledMarkets": enabled_payloads,
+            "listingMedia": {
+                "minListingImages": config.min_listing_images,
+                "maxListingImages": config.max_listing_images,
+            },
             "commerce": {
                 "enabled": bool(active_payload["commerceEnabled"]),
                 "provider": "stripe",
