@@ -216,7 +216,7 @@ class ListingQuery:
             listing_to_type(x)
             for x in listing_queryset(Listing.objects.public()).filter(
                 saved_by__user=user
-            )
+            ).exclude(seller__user=user)
         ]
 
     @strawberry.field
