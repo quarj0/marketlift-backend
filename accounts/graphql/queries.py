@@ -75,7 +75,7 @@ class AccountQuery:
             ).exclude(seller__user=u)[:6]
         ]
         return AccountOverviewType(
-            saved_count=SavedListing.objects.filter(user=u).count(),
+            saved_count=SavedListing.objects.filter(user=u).exclude(listing__seller__user=u).count(),
             unread_messages=_unread_message_count(u),
             reviews_count=SellerReview.objects.filter(reviewer=u).count(),
             recently_viewed_count=RecentlyViewedListing.objects.filter(user=u).count(),
