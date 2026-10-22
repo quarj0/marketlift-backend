@@ -74,9 +74,10 @@ class PaymentTests(TestCase):
             title="Phone",
             description="Good phone",
             price=1000,
-            state="SP",
-            state_code="SP",
-            city="Sao Paulo",
+            country_code="GH",
+            state="Ashanti",
+            state_code="AH",
+            city="Kumasi",
             status=Listing.Status.PUBLISHED,
         )
         self.product = PromotionProduct.objects.create(
