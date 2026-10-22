@@ -488,8 +488,8 @@ STRIPE_WEBHOOK_TOLERANCE_SECONDS = int(
 
 
 # Marketlift service-payment integration for seller plans/promotions. Buyer -> seller
-# marketplace commerce is handled separately by Stripe Connect above. `mock` stays
-# the safe default until a deployment explicitly enables its country provider.
+# marketplace commerce is handled separately by Stripe Connect above.
+# Only Paystack can collect seller fees; other markets must disable billing.
 MARKETLIFT_PAYMENT_PROVIDER = (
     os.getenv("MARKETLIFT_PAYMENT_PROVIDER", "auto").strip().lower()
 )
@@ -499,10 +499,6 @@ MARKETLIFT_PAYMENT_METHODS = tuple(
         "MARKETLIFT_PAYMENT_METHODS", ",".join(MARKETLIFT_MARKET_PAYMENT_METHODS)
     )
 )
-PAYMENT_MOCK_AUTO_APPROVE = env_bool("PAYMENT_MOCK_AUTO_APPROVE", True)
-MERCADO_PAGO_ACCESS_TOKEN = os.getenv("MERCADO_PAGO_ACCESS_TOKEN", "")
-MERCADO_PAGO_PUBLIC_KEY = os.getenv("MERCADO_PAGO_PUBLIC_KEY", "")
-MERCADO_PAGO_WEBHOOK_SECRET = os.getenv("MERCADO_PAGO_WEBHOOK_SECRET", "")
 PAYSTACK_SECRET_KEY = os.getenv("PAYSTACK_SECRET_KEY", "").strip()
 PAYSTACK_PUBLIC_KEY = os.getenv("PAYSTACK_PUBLIC_KEY", "").strip()
 PAYSTACK_API_BASE_URL = os.getenv(
