@@ -1,4 +1,5 @@
 from __future__ import annotations
+import json
 from datetime import timedelta
 from decimal import Decimal, InvalidOperation
 from django.contrib.gis.db.models.functions import Distance
@@ -131,10 +132,18 @@ def apply_listing_filters(qs, filters):
                     attribute_values__key=key, attribute_values__boolean_value=value
                 )
             elif value not in (None, ""):
-                qs = qs.filter(
-                    attribute_values__key=key,
-                    attribute_values__text_value__iexact=str(value),
-                )
+                requested = value if isinstance(value, list) else [value]
+                choices = [
+                    Q(attribute_values__text_value__contains=json.dumps(str(item)))
+                    | Q(attribute_values__text_value__iexact=str(item))
+                    for item in requested[:12]
+                    if isinstance(item, (str, int, float)) and str(item)
+                ]
+                if choices:
+                    joined = choices[0]
+                    for choice in choices[1:]:
+                        joined |= choice
+                    qs = qs.filter(Q(attribute_values__key=key) & joined)
     return qs.distinct()
 
 

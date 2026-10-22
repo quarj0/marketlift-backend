@@ -59,7 +59,8 @@ def build_listing_search_document(
         _append(parts, tokens, attribute.key.replace("_", " "))
         _append(parts, tokens, attribute.label_snapshot)
         value = attribute.value
-        _append(parts, tokens, value)
+        for selected_value in value if isinstance(value, list) else [value]:
+            _append(parts, tokens, selected_value)
         for alias in attribute_search_aliases(attribute):
             _append(parts, tokens, alias)
         field = getattr(attribute, "field", None)
