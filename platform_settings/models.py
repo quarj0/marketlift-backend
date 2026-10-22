@@ -96,6 +96,18 @@ class Market(UUIDTimeStampedModel):
             raise ValidationError(
                 {"payment_methods": "Payment methods must be a list."}
             )
+        from marketlift.markets.profiles import get_market_profile
+
+        profile = get_market_profile(self.code)
+        allowed_providers = {"disabled", profile.default_payment_provider}
+        if self.payment_provider not in allowed_providers:
+            raise ValidationError({
+                "payment_provider": "Only supported payment providers may be configured."
+            })
+        if self.payment_provider != "disabled" and set(self.payment_methods) - set(profile.payment_methods):
+            raise ValidationError({
+                "payment_methods": "Unsupported payment method for this country."
+            })
         if self.currency_subunit_factor < 1:
             raise ValidationError(
                 {"currency_subunit_factor": "Subunit factor must be positive."}
