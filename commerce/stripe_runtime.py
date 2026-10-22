@@ -14,6 +14,7 @@ from .checkout_reliability import (
     _create_or_get_local_checkout,
     _finalize_definitive_provider_error,
 )
+from .flags import require_stripe_commerce_ready
 from .models import CommercePayment, LedgerEntry, Order, SellerPaymentAccount, Settlement
 from .providers import get_commerce_provider
 from .providers.base import CommerceProviderError
@@ -161,6 +162,7 @@ def activate_seller_payments(
     payout_method: str = "bank_account",
 ) -> SellerPaymentAccount:
     """Create or resume the seller's Stripe-hosted Connect onboarding."""
+    require_stripe_commerce_ready()
     if seller.country_code != "BR":
         raise ValidationError(
             "Stripe Connect seller payouts are currently enabled for Brazil only."
@@ -374,6 +376,7 @@ def create_checkout_order(
     card_id: str | None = None,
     idempotency_key: str,
 ):
+    require_stripe_commerce_ready()
     if quantity < 1:
         raise ValidationError({"quantity": "Quantity must be at least one."})
     if payment_method not in {CommercePayment.Method.CARD, CommercePayment.Method.PIX}:
@@ -447,6 +450,7 @@ def _payout_batch_key(*, seller_id, settlements: list[Settlement]) -> str:
 
 
 def withdraw_available_balance(*, seller) -> dict:
+    require_stripe_commerce_ready()
     release_due_settlements(seller=seller)
     provider = get_commerce_provider()
     if provider.code != "stripe":
