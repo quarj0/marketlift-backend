@@ -124,6 +124,38 @@ class PaymentTests(TestCase):
         sub = SellerSubscription.objects.get(pk=p1.subscription_id)
         self.assertEqual(sub.promotion_credits_remaining, 4)
 
+    def test_idempotency_key_cannot_change_plan_cycle_or_payment_method(self):
+        key = str(uuid.uuid4())
+        created = create_subscription_payment(
+            seller=self.seller, plan=self.pro, billing_cycle="monthly",
+            method="pix", idempotency_key=key,
+        )
+        with self.assertRaisesMessage(ValidationError, "different purchase"):
+            create_subscription_payment(
+                seller=self.seller, plan=self.pro, billing_cycle="yearly",
+                method="pix", idempotency_key=key,
+            )
+        with self.assertRaisesMessage(ValidationError, "different purchase"):
+            create_subscription_payment(
+                seller=self.seller, plan=self.pro, billing_cycle="monthly",
+                method="boleto", idempotency_key=key,
+            )
+        self.assertEqual(Payment.objects.filter(idempotency_key=key).count(), 1)
+        self.assertEqual(Payment.objects.get(idempotency_key=key).id, created.id)
+
+    def test_idempotency_key_cannot_be_reused_for_another_payment_purpose(self):
+        key = str(uuid.uuid4())
+        create_promotion_payment(
+            seller=self.seller, listing=self.listing, product=self.product,
+            method="pix", idempotency_key=key,
+        )
+        with self.assertRaisesMessage(ValidationError, "different purchase"):
+            create_subscription_payment(
+                seller=self.seller, plan=self.pro, billing_cycle="monthly",
+                method="pix", idempotency_key=key,
+            )
+        self.assertEqual(Payment.objects.filter(idempotency_key=key).count(), 1)
+
     def test_promotion_payment_fulfils_once(self):
         p = create_promotion_payment(
             seller=self.seller,

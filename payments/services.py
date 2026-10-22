@@ -148,6 +148,13 @@ def create_subscription_payment(
     if existing:
         if existing.seller_id != seller.id:
             raise ValidationError("This idempotency key belongs to another payment.")
+        if (
+            existing.purpose != Payment.Purpose.SUBSCRIPTION
+            or existing.seller_plan_id != plan.id
+            or existing.billing_cycle != billing_cycle
+            or existing.method != method
+        ):
+            raise ValidationError("Idempotency key has already been used for a different purchase.")
         return existing
     amount = _money(
         seller_plan_price(
@@ -210,6 +217,13 @@ def create_promotion_payment(
     if existing:
         if existing.seller_id != seller.id:
             raise ValidationError("This idempotency key belongs to another payment.")
+        if (
+            existing.purpose != Payment.Purpose.PROMOTION
+            or existing.listing_id != listing.id
+            or existing.promotion_product_id != product.id
+            or existing.method != method
+        ):
+            raise ValidationError("Idempotency key has already been used for a different purchase.")
         return existing
     payment = Payment(
         user=seller.user,
