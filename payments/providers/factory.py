@@ -5,8 +5,6 @@ from django.conf import settings
 from marketlift.markets.service import enabled_market_profiles, profile_for_country_code
 
 from .base import PaymentProviderError
-from .mercado_pago import MercadoPagoProvider
-from .mock import MockPaymentProvider
 from .paystack import PaystackProvider
 
 
@@ -30,10 +28,6 @@ def _configured_name(
 
 def get_payment_provider(*, name: str | None = None, country_code: str | None = None):
     provider = _configured_name(name=name, country_code=country_code)
-    if provider == "mock":
-        return MockPaymentProvider()
-    if provider in {"mercado_pago", "mercadopago"}:
-        return MercadoPagoProvider()
     if provider == "paystack":
         return PaystackProvider()
     if provider in {"", "disabled", "none"}:
@@ -45,12 +39,10 @@ def enabled_payment_provider_names() -> set[str]:
     return {
         profile.default_payment_provider
         for profile in enabled_market_profiles()
-        if profile.default_payment_provider not in {"", "disabled", "none"}
+        if profile.default_payment_provider == "paystack"
     }
 
 
 def payment_provider_enabled(name: str) -> bool:
     normalized = (name or "").strip().lower()
-    if normalized == "mercadopago":
-        normalized = "mercado_pago"
-    return normalized in enabled_payment_provider_names()
+    return normalized == "paystack" and normalized in enabled_payment_provider_names()
