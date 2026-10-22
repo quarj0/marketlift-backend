@@ -106,5 +106,4 @@ jobs:
             --request POST \
             --header "Authorization: Bearer ${COOLIFY_DEPLOY_TOKEN}" \
             --header "Accept: application/json" \
-            --get --data-urlencode "uuid=${COOLIFY_APP_UUID}" \
-            "http://127.0.0.1:18000/api/v1/deploy"
+            "http://127.0.0.1:18000/api/v1/deploy?uuid=${COOLIFY_APP_UUID}"
