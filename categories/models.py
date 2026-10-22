@@ -66,6 +66,7 @@ class CategoryField(UUIDTimeStampedModel):
         TEXTAREA = "textarea", "Textarea"
         NUMBER = "number", "Number"
         SELECT = "select", "Select"
+        MULTISELECT = "multiselect", "Multiple choice"
         BOOLEAN = "boolean", "Boolean"
 
     category = models.ForeignKey(
@@ -145,7 +146,7 @@ class CategoryField(UUIDTimeStampedModel):
     def custom_values_allowed(self) -> bool:
         # Text/textarea/number inputs are inherently free-form. The flag only
         # changes SELECT semantics from strict choices to suggestions + custom.
-        return self.field_type != self.FieldType.SELECT or self.allow_custom_value
+        return self.field_type not in {self.FieldType.SELECT, self.FieldType.MULTISELECT} or self.allow_custom_value
 
     def __str__(self) -> str:
         return f"{self.category.slug}.{self.key}"
