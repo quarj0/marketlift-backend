@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from django.db.models import Count
+from django.db.models import Count, F, Q
 
 
 def with_listing_card_data(queryset):
@@ -8,7 +8,7 @@ def with_listing_card_data(queryset):
     return (
         queryset.select_related("seller__user", "seller__settings", "category", "video_upload")
         .annotate(
-            favorite_count=Count("saved_by", distinct=True),
+            favorite_count=Count("saved_by", filter=~Q(saved_by__user_id=F("seller__user_id")), distinct=True),
             inquiry_count=Count("conversations", distinct=True),
         )
         .prefetch_related(
