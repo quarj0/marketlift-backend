@@ -148,7 +148,6 @@ class PlatformSettingsMutation:
             provider = input.payment_provider.strip().lower()
             allowed_providers = {
                 "disabled",
-                "mock",
                 base_profile.default_payment_provider,
             }
             if provider not in allowed_providers:
