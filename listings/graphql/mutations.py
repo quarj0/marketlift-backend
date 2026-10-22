@@ -20,7 +20,7 @@ from marketlift.graphql.auth import (
     require_seller,
     require_user,
 )
-from marketlift.graphql.errors import not_found_error, validation_error
+from marketlift.graphql.errors import forbidden_error, not_found_error, validation_error
 from uploads.models import UploadAsset
 from uploads.services import delete_unattached_uploads
 from .inputs import ListingInput
@@ -30,6 +30,15 @@ from .types import ListingType
 
 def _decimal(value):
     return None if value is None else Decimal(str(value))
+
+
+def _require_other_seller_listing(*, user, listing: Listing) -> None:
+    """A seller must never inflate interest in a listing they own."""
+    if listing.seller.user_id == user.pk:
+        raise forbidden_error(
+            "You cannot save your own listing.",
+            code="CANNOT_SAVE_OWN_LISTING",
+        )
 
 
 def _owned(info, listing_id):
@@ -227,6 +236,7 @@ class ListingMutation:
             listing = Listing.objects.public().get(pk=str(listing_id))
         except (Listing.DoesNotExist, ValueError) as exc:
             raise not_found_error("Listing", code="LISTING_NOT_FOUND") from exc
+        _require_other_seller_listing(user=user, listing=listing)
         SavedListing.objects.get_or_create(user=user, listing=listing)
         return True
 
