@@ -27,6 +27,7 @@ from listings.models import Listing
 from sellers.models import SellerProfile
 
 
+@override_settings(MARKETLIFT_COMMERCE_ENABLED=True, STRIPE_SECRET_KEY="sk_test_stub", STRIPE_WEBHOOK_SECRET="whsec_stub", STRIPE_CONNECT_WEBHOOK_SECRET="whsec_connect_stub")
 class CommerceServiceTests(TestCase):
     def setUp(self):
         User = get_user_model()

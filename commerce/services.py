@@ -26,6 +26,7 @@ from .models import (
     Settlement,
     Shipment,
 )
+from .flags import require_stripe_commerce_ready, stripe_commerce_ready
 from .policy_models import CategoryCommercePolicy, ListingCommerceSettings
 from .providers import get_commerce_provider
 from .providers.base import CommerceProviderError
@@ -83,6 +84,8 @@ def listing_commerce_state(listing: Listing) -> dict:
     account = _payment_account_for_seller(listing.seller)
 
     reasons: list[str] = []
+    if not stripe_commerce_ready():
+        reasons.append("commerce_not_enabled")
     if policy.mode == CategoryCommercePolicy.Mode.DISABLED:
         reasons.append("category_classified_only")
     if config is None or not config.checkout_enabled:
@@ -195,6 +198,8 @@ def configure_listing_commerce(
     package_width_cm: int | None = None,
     package_height_cm: int | None = None,
 ) -> ListingCommerceSettings:
+    if checkout_enabled:
+        require_stripe_commerce_ready()
     policy = resolve_category_policy(listing.category)
     if checkout_enabled and policy.mode == CategoryCommercePolicy.Mode.DISABLED:
         raise ValidationError("Checkout is disabled for this category.")
