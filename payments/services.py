@@ -355,11 +355,15 @@ def _fulfil_paid_payment(*, payment: Payment, request=None):
 
 
 def refresh_payment(*, payment, request=None):
+    # Retired providers are intentionally read-only: historical invoices remain
+    # visible without contacting removed integrations or charging a buyer again.
+    if payment.provider in {"mercado_pago", "mercadopago", "mock"}:
+        return payment
     require_payments_enabled()
     if not payment.provider_order_id:
         return payment
-    provider = get_payment_provider(name=payment.provider)
     try:
+        provider = get_payment_provider(name=payment.provider)
         result = provider.get_order(payment.provider_order_id)
     except PaymentProviderError as exc:
         raise ValidationError(str(exc)) from exc
