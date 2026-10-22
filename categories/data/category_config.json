@@ -1211,7 +1211,7 @@
       {
         "id": "employment_type",
         "label": "Employment type",
-        "type": "select",
+        "type": "multiselect",
         "required": true,
         "filterable": true,
         "options": [
