@@ -385,18 +385,30 @@ def _listing_max_images(category: Category) -> int:
     return get_platform_configuration().max_listing_images
 
 
-def validate_listing_photo_count(listing: Listing) -> None:
-    """Validate persisted listing photos before the listing becomes public."""
+def _listing_min_images(category: Category) -> int:
+    """Jobs and professional services are text-first; goods keep the platform limit."""
     from platform_settings.services import get_platform_configuration
 
-    config = get_platform_configuration()
+    root = category
+    seen = set()
+    while root.parent_id and root.parent_id not in seen:
+        seen.add(root.pk)
+        root = root.parent
+    if root.slug in {"jobs", "services"}:
+        return 0
+    return get_platform_configuration().min_listing_images
+
+
+def validate_listing_photo_count(listing: Listing) -> None:
+    """Validate persisted listing photos before the listing becomes public."""
     image_count = listing.media.count()
     max_images = _listing_max_images(listing.category)
-    if image_count < config.min_listing_images:
+    min_images = _listing_min_images(listing.category)
+    if image_count < min_images:
         raise ValidationError(
             {
                 "images": (
-                    f"Add at least {config.min_listing_images} photos before publishing. "
+                    f"Add at least {min_images} photos before publishing. "
                     f"You currently have {image_count}."
                 )
             }
