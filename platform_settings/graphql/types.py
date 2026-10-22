@@ -12,6 +12,7 @@ class PlatformConfigurationType:
     automated_listing_flagging: bool
     seller_verification_required: bool
     default_listing_duration_days: int
+    min_listing_images: int
     max_listing_images: int
     high_risk_threshold: int
     admin_email_operational_alerts: bool
@@ -30,6 +31,7 @@ class PlatformConfigurationInput:
     automated_listing_flagging: bool | None = None
     seller_verification_required: bool | None = None
     default_listing_duration_days: int | None = None
+    min_listing_images: int | None = None
     max_listing_images: int | None = None
     high_risk_threshold: int | None = None
     admin_email_operational_alerts: bool | None = None
