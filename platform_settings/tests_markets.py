@@ -19,6 +19,7 @@ from payments.services import create_subscription_payment
 from platform_settings.market_catalog import ensure_market_catalog
 from platform_settings.models import (
     Market,
+    PlatformConfiguration,
     PromotionProductMarketPrice,
     SellerPlanMarketPrice,
 )
@@ -89,6 +90,18 @@ class MarketConfigurationTests(TestCase):
         self.assertEqual(payload["active"]["countryCode"], "GH")
         enabled = {row["countryCode"] for row in payload["enabledMarkets"]}
         self.assertIn("GH", enabled)
+
+    def test_public_market_capabilities_follow_admin_photo_limits(self):
+        config = PlatformConfiguration.load()
+        config.min_listing_images = 4
+        config.max_listing_images = 8
+        config.save()
+        response = APIClient().get("/api/v1/market/")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            response.json()["listingMedia"],
+            {"minListingImages": 4, "maxListingImages": 8},
+        )
 
     def test_empty_catalog_is_restored_without_raw_does_not_exist(self):
         Market.objects.all().delete()
