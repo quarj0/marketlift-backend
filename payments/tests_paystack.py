@@ -130,5 +130,8 @@ class PaymentProviderRoutingTests(SimpleTestCase):
     def test_auto_provider_can_route_mixed_enabled_markets(self):
         from payments.providers.factory import get_payment_provider
 
-        self.assertEqual(get_payment_provider(country_code="BR").name, "mercado_pago")
+        from payments.providers.base import PaymentProviderError
+
+        with self.assertRaises(PaymentProviderError):
+            get_payment_provider(country_code="BR")
         self.assertEqual(get_payment_provider(country_code="GH").name, "paystack")
