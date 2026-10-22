@@ -43,6 +43,7 @@ _EDITABLE_FIELDS = (
     "automated_listing_flagging",
     "seller_verification_required",
     "default_listing_duration_days",
+    "min_listing_images",
     "max_listing_images",
     "high_risk_threshold",
     "admin_email_operational_alerts",
@@ -90,6 +91,10 @@ class PlatformSettingsMutation:
             if not 1 <= config.max_listing_images <= 50:
                 raise ValidationError(
                     "Maximum listing images must be between 1 and 50."
+                )
+            if not 1 <= config.min_listing_images <= config.max_listing_images:
+                raise ValidationError(
+                    "Minimum listing images must be between 1 and the configured maximum."
                 )
             if not 0 <= config.high_risk_threshold <= 100:
                 raise ValidationError("High-risk threshold must be between 0 and 100.")
