@@ -148,7 +148,6 @@ class PlatformSettingsMutation:
             provider = input.payment_provider.strip().lower()
             allowed_providers = {
                 "disabled",
-                "mock",
                 base_profile.default_payment_provider,
             }
             if provider not in allowed_providers:
@@ -184,6 +183,9 @@ class PlatformSettingsMutation:
                     code="MARKET_VALIDATION_ERROR",
                 )
             market.payment_methods = methods
+        if market.payment_provider == "disabled":
+            # Keep method lists from advertising unsupported checkout paths.
+            market.payment_methods = []
         if input.identity_provider is not None:
             market.identity_provider = (
                 input.identity_provider.strip().lower() or "disabled"

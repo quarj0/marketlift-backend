@@ -130,5 +130,20 @@ class PaymentProviderRoutingTests(SimpleTestCase):
     def test_auto_provider_can_route_mixed_enabled_markets(self):
         from payments.providers.factory import get_payment_provider
 
-        self.assertEqual(get_payment_provider(country_code="BR").name, "mercado_pago")
+        from payments.providers.base import PaymentProviderError
+
+        with self.assertRaises(PaymentProviderError):
+            get_payment_provider(country_code="BR")
         self.assertEqual(get_payment_provider(country_code="GH").name, "paystack")
+
+
+class RetiredProviderHistoryTests(SimpleTestCase):
+    @override_settings(MARKETLIFT_PAYMENTS_ENABLED=False)
+    def test_historical_removed_provider_payment_is_read_only(self):
+        from payments.services import refresh_payment
+
+        for legacy_provider in ("mercado_pago", "mercadopago", "mock"):
+            historic = SimpleNamespace(provider=legacy_provider, provider_order_id="legacy-ref")
+            with patch("payments.services.get_payment_provider") as provider:
+                self.assertIs(refresh_payment(payment=historic), historic)
+                provider.assert_not_called()

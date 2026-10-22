@@ -20,8 +20,6 @@ class Payment(UUIDTimeStampedModel):
         BANK_TRANSFER = "bank_transfer", "Bank transfer"
         USSD = "ussd", "USSD"
         EFT = "eft", "EFT"
-        PIX = "pix", "Pix"
-        BOLETO = "boleto", "Boleto"
 
     class Status(models.TextChoices):
         PENDING = "pending", "Pending"
@@ -51,7 +49,7 @@ class Payment(UUIDTimeStampedModel):
 
     reference = models.CharField(max_length=64, unique=True)
     idempotency_key = models.CharField(max_length=80, unique=True)
-    provider = models.CharField(max_length=40, default="mock")
+    provider = models.CharField(max_length=40, default="disabled")
     provider_order_id = models.CharField(max_length=100, blank=True, db_index=True)
     provider_payment_id = models.CharField(max_length=100, blank=True, db_index=True)
     provider_status = models.CharField(max_length=80, blank=True)

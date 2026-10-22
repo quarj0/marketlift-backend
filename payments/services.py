@@ -77,43 +77,6 @@ def build_payer(*, user, payer: dict | None, method: str):
         "first_name": payer.get("first_name") or first,
         "last_name": payer.get("last_name") or last,
     }
-    identification_type = (payer.get("identification_type") or "").strip()
-    identification_number = (payer.get("identification_number") or "").strip()
-    if identification_type or identification_number:
-        if not identification_type or not identification_number:
-            raise ValidationError(
-                "Both identification type and number are required together."
-            )
-        result["identification"] = {
-            "type": identification_type,
-            "number": identification_number,
-        }
-    if method == Payment.Method.BOLETO:
-        required = (
-            "identification_type",
-            "identification_number",
-            "zip_code",
-            "street_name",
-            "street_number",
-            "neighborhood",
-            "city",
-            "state",
-        )
-        missing = [k for k in required if not str(payer.get(k) or "").strip()]
-        if missing:
-            raise ValidationError({"payer": f"Boleto requires: {', '.join(missing)}."})
-        result["identification"] = {
-            "type": identification_type,
-            "number": identification_number,
-        }
-        result["address"] = {
-            "zip_code": payer["zip_code"],
-            "street_name": payer["street_name"],
-            "street_number": payer["street_number"],
-            "neighborhood": payer["neighborhood"],
-            "city": payer["city"],
-            "state": str(payer["state"]).upper(),
-        }
     return result
 
 
@@ -392,11 +355,15 @@ def _fulfil_paid_payment(*, payment: Payment, request=None):
 
 
 def refresh_payment(*, payment, request=None):
+    # Retired providers are intentionally read-only: historical invoices remain
+    # visible without contacting removed integrations or charging a buyer again.
+    if payment.provider in {"mercado_pago", "mercadopago", "mock"}:
+        return payment
     require_payments_enabled()
     if not payment.provider_order_id:
         return payment
-    provider = get_payment_provider(name=payment.provider)
     try:
+        provider = get_payment_provider(name=payment.provider)
         result = provider.get_order(payment.provider_order_id)
     except PaymentProviderError as exc:
         raise ValidationError(str(exc)) from exc

@@ -56,31 +56,14 @@ def payment_provider_readiness(market: Market) -> tuple[bool, str]:
     provider = (market.payment_provider or "disabled").strip().lower()
     if provider == "disabled":
         return False, "Payment provider is disabled."
-    if provider == "mock":
-        return False, "Mock payments are test-only and cannot be used for production."
     if provider == "paystack":
+        if market.currency == "BRL":
+            return False, "Paystack seller billing is not configured for BRL."
         if not getattr(settings, "PAYSTACK_SECRET_KEY", ""):
             return False, "Paystack secret key is not configured."
         if not getattr(settings, "PAYSTACK_CALLBACK_URL", ""):
             return False, "Paystack callback URL is not configured."
         return True, "Paystack credentials and callback URL are configured."
-    if provider == "mercado_pago":
-        missing = []
-        if not getattr(settings, "MERCADO_PAGO_ACCESS_TOKEN", ""):
-            missing.append("access token")
-        if not getattr(settings, "MERCADO_PAGO_WEBHOOK_SECRET", ""):
-            missing.append("webhook secret")
-        if missing:
-            return False, f"Mercado Pago is missing {', '.join(missing)}."
-        if "card" in (market.payment_methods or []):
-            return (
-                False,
-                "Mercado Pago card checkout requires client-side tokenization; disable card until the Mercado Pago SDK adapter is configured.",
-            )
-        return (
-            True,
-            "Mercado Pago credentials are configured for the enabled payment methods.",
-        )
     return False, f"Unsupported payment provider: {provider}."
 
 
@@ -111,11 +94,9 @@ def market_readiness(market: Market) -> MarketReadiness:
     if not market.payment_methods and market.payment_provider != "disabled":
         issues.append("No payment methods are enabled.")
     if getattr(settings, "MARKETLIFT_PAYMENTS_ENABLED", False):
-        if market.payment_provider == "disabled":
-            issues.append(
-                "Payments are globally enabled but this market has no payment provider."
-            )
-        elif not payment_ready:
+        # A market without seller billing may still operate as a free classifieds
+        # market. Never require a removed provider to enable browsing.
+        if market.payment_provider != "disabled" and not payment_ready:
             issues.append(payment_message)
         if market.payment_provider != "disabled" and not pricing_ready:
             issues.extend(pricing_issues)
@@ -505,7 +486,7 @@ def deployment_readiness_items() -> list[ReadinessItem]:
 
     # Buyer checkout is independent of seller-plan and promotion billing.
     # Surface its launch gate explicitly so the admin never confuses a configured
-    # Paystack/Mercado Pago market with a live Stripe Connect checkout.
+    # Paystack market with a live Stripe Connect checkout.
     from commerce.flags import stripe_commerce_ready
 
     buyer_commerce_enabled = bool(

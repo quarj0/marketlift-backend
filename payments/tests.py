@@ -1,8 +1,6 @@
 from unittest.mock import Mock, patch
 from marketlift.markets.profiles import get_market_profile
 from marketlift.markets.service import invalidate_market_cache
-import hashlib
-import hmac
 import uuid
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
@@ -19,12 +17,12 @@ from platform_settings.models import (
     SellerPlanMarketPrice,
 )
 from .models import Payment
+from .providers.base import ProviderResult
 from .services import (
     create_promotion_payment,
     create_subscription_payment,
     require_payments_enabled,
 )
-from .webhooks import valid_mercado_pago_signature
 
 
 @override_settings(MARKETLIFT_PAYMENTS_ENABLED=False)
@@ -34,20 +32,26 @@ class PaymentsReleaseGateTests(SimpleTestCase):
             require_payments_enabled()
 
 
-@override_settings(
-    MARKETLIFT_PAYMENTS_ENABLED=True,
-    MARKETLIFT_PAYMENT_PROVIDER="mock",
-    PAYMENT_MOCK_AUTO_APPROVE=True,
-)
+@override_settings(MARKETLIFT_PAYMENTS_ENABLED=True)
 class PaymentTests(TestCase):
     def setUp(self):
+        # Exercise real Paystack routing without making external HTTP requests.
+        provider_patch = patch("payments.providers.paystack.PaystackProvider.create_order")
+        create_order = provider_patch.start()
+        self.addCleanup(provider_patch.stop)
+        create_order.side_effect = lambda *, payment, payer, card: ProviderResult(
+            order_id=payment.reference,
+            status="processed",
+            amount=payment.amount,
+            currency=payment.currency,
+        )
         ensure_market_catalog()
         U = get_user_model()
         self.user = U.objects.create_user(
-            email="pay@example.com", password="testpass123", full_name="Pay Seller"
+            email="pay@example.com", password="testpass123", full_name="Pay Seller", country_code="GH"
         )
         self.seller = SellerProfile.objects.create(
-            user=self.user, display_name="Pay Shop"
+            user=self.user, display_name="Pay Shop", country_code="GH"
         )
         self.free = SellerPlan.objects.create(code="free", name="Free", listing_limit=5)
         self.pro = SellerPlan.objects.create(
@@ -70,9 +74,10 @@ class PaymentTests(TestCase):
             title="Phone",
             description="Good phone",
             price=1000,
-            state="SP",
-            state_code="SP",
-            city="Sao Paulo",
+            country_code="GH",
+            state="Ashanti",
+            state_code="AH",
+            city="Kumasi",
             status=Listing.Status.PUBLISHED,
         )
         self.product = PromotionProduct.objects.create(
@@ -83,8 +88,8 @@ class PaymentTests(TestCase):
         market = Market.objects.get(code=self.seller.country_code)
         market.is_enabled = True
         market.is_default = True
-        market.payment_provider = "mock"
-        market.payment_methods = ["pix", "card", "boleto"]
+        market.payment_provider = "paystack"
+        market.payment_methods = ["card", "mobile_money"]
         market.save()
         # TestCase wraps each test in an outer transaction, so Market.save()'s
         # on_commit cache invalidation does not run until teardown. Clear the
@@ -107,14 +112,14 @@ class PaymentTests(TestCase):
             seller=self.seller,
             plan=self.pro,
             billing_cycle="monthly",
-            method="pix",
+            method="card",
             idempotency_key=key,
         )
         p2 = create_subscription_payment(
             seller=self.seller,
             plan=self.pro,
             billing_cycle="monthly",
-            method="pix",
+            method="card",
             idempotency_key=key,
         )
         self.assertEqual(p1.id, p2.id)
@@ -128,17 +133,17 @@ class PaymentTests(TestCase):
         key = str(uuid.uuid4())
         created = create_subscription_payment(
             seller=self.seller, plan=self.pro, billing_cycle="monthly",
-            method="pix", idempotency_key=key,
+            method="card", idempotency_key=key,
         )
         with self.assertRaisesMessage(ValidationError, "different purchase"):
             create_subscription_payment(
                 seller=self.seller, plan=self.pro, billing_cycle="yearly",
-                method="pix", idempotency_key=key,
+                method="card", idempotency_key=key,
             )
         with self.assertRaisesMessage(ValidationError, "different purchase"):
             create_subscription_payment(
                 seller=self.seller, plan=self.pro, billing_cycle="monthly",
-                method="boleto", idempotency_key=key,
+                method="mobile_money", idempotency_key=key,
             )
         self.assertEqual(Payment.objects.filter(idempotency_key=key).count(), 1)
         self.assertEqual(Payment.objects.get(idempotency_key=key).id, created.id)
@@ -147,12 +152,12 @@ class PaymentTests(TestCase):
         key = str(uuid.uuid4())
         create_promotion_payment(
             seller=self.seller, listing=self.listing, product=self.product,
-            method="pix", idempotency_key=key,
+            method="card", idempotency_key=key,
         )
         with self.assertRaisesMessage(ValidationError, "different purchase"):
             create_subscription_payment(
                 seller=self.seller, plan=self.pro, billing_cycle="monthly",
-                method="pix", idempotency_key=key,
+                method="card", idempotency_key=key,
             )
         self.assertEqual(Payment.objects.filter(idempotency_key=key).count(), 1)
 
@@ -161,7 +166,7 @@ class PaymentTests(TestCase):
             seller=self.seller,
             listing=self.listing,
             product=self.product,
-            method="pix",
+            method="card",
             idempotency_key=str(uuid.uuid4()),
         )
         p.refresh_from_db()
@@ -171,34 +176,6 @@ class PaymentTests(TestCase):
                 listing=self.listing, source="purchase"
             ).count(),
             1,
-        )
-
-
-class MercadoPagoWebhookSignatureTests(TestCase):
-    def test_official_manifest_shape_validates(self):
-        data_id = "123456"
-        request_id = "req-789"
-        timestamp = "1755612000"
-        secret = "marketlift-test-secret"
-        manifest = f"id:{data_id};request-id:{request_id};ts:{timestamp};"
-        signature = hmac.new(
-            secret.encode(), manifest.encode(), hashlib.sha256
-        ).hexdigest()
-        self.assertTrue(
-            valid_mercado_pago_signature(
-                data_id=data_id,
-                request_id=request_id,
-                signature=f"ts={timestamp},v1={signature}",
-                secret=secret,
-            )
-        )
-        self.assertFalse(
-            valid_mercado_pago_signature(
-                data_id=data_id,
-                request_id=request_id,
-                signature=f"ts={timestamp},v1=invalid",
-                secret=secret,
-            )
         )
 
 
