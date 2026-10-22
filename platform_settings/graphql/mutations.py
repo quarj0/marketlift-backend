@@ -92,9 +92,11 @@ class PlatformSettingsMutation:
                 raise ValidationError(
                     "Maximum listing images must be between 1 and 50."
                 )
-            if not 1 <= config.min_listing_images <= config.max_listing_images:
+            # Property listings have a fixed 7-photo maximum, so a higher
+            # platform minimum would make these categories unpublishable.
+            if not 1 <= config.min_listing_images <= min(config.max_listing_images, 7):
                 raise ValidationError(
-                    "Minimum listing images must be between 1 and the configured maximum."
+                    "Minimum listing images must be between 1 and the configured maximum (no higher than 7 for property listings)."
                 )
             if not 0 <= config.high_risk_threshold <= 100:
                 raise ValidationError("High-risk threshold must be between 0 and 100.")
