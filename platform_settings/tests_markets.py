@@ -1,4 +1,5 @@
 from decimal import Decimal
+from unittest.mock import patch
 
 from django.core.exceptions import ValidationError
 from django.test import TestCase, override_settings
@@ -16,6 +17,7 @@ from marketlift.markets.service import (
     profile_for_country_code,
 )
 from payments.services import create_subscription_payment
+from payments.providers.base import ProviderResult
 from platform_settings.market_catalog import ensure_market_catalog
 from platform_settings.models import (
     Market,
@@ -35,7 +37,7 @@ class MarketConfigurationTests(TestCase):
         self.br = Market.objects.get(code="BR")
         self.gh = Market.objects.get(code="GH")
 
-    def _enable_ghana(self, *, default=False, provider="mock"):
+    def _enable_ghana(self, *, default=False, provider="paystack"):
         self.gh.is_enabled = True
         self.gh.is_default = default
         self.gh.payment_provider = provider
@@ -121,7 +123,7 @@ class MarketPricingTests(TestCase):
         self.gh = Market.objects.get(code="GH")
         self.gh.is_enabled = True
         self.gh.is_default = True
-        self.gh.payment_provider = "mock"
+        self.gh.payment_provider = "paystack"
         self.gh.payment_methods = ["card", "mobile_money"]
         self.gh.save()
         invalidate_market_cache()
@@ -185,11 +187,13 @@ class MarketPricingTests(TestCase):
         self.assertNotIn("Missing promotion price: featured", issues)
         self.assertEqual(ready, not bool(issues))
 
-    @override_settings(
-        MARKETLIFT_PAYMENTS_ENABLED=True,
-        PAYMENT_MOCK_AUTO_APPROVE=True,
-    )
-    def test_payment_uses_market_price_and_currency(self):
+    @override_settings(MARKETLIFT_PAYMENTS_ENABLED=True)
+    @patch("payments.providers.paystack.PaystackProvider.create_order")
+    def test_payment_uses_market_price_and_currency(self, create_order):
+        create_order.side_effect = lambda *, payment, payer, card: ProviderResult(
+            order_id=payment.reference, status="created",
+            amount=payment.amount, currency=payment.currency,
+        )
         user = User.objects.create_user(
             email="market-price@example.com",
             password="correct horse battery staple",
@@ -211,4 +215,4 @@ class MarketPricingTests(TestCase):
         self.assertEqual(payment.amount, Decimal("123.45"))
         self.assertEqual(payment.currency, "GHS")
         self.assertEqual(payment.country_code, "GH")
-        self.assertEqual(payment.provider, "mock")
+        self.assertEqual(payment.provider, "paystack")
