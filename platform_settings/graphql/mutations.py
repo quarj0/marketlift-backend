@@ -9,7 +9,10 @@ from marketlift.graphql.errors import not_found_error, validation_error
 from marketlift.markets.profiles import get_market_profile
 from payments.models import Payment
 from platform_settings.readiness import market_readiness
-from platform_settings.services import invalidate_all_sessions as invalidate_sessions
+from platform_settings.services import (
+    invalidate_all_sessions as invalidate_sessions,
+    validate_listing_image_limits,
+)
 from platform_settings.models import (
     Market,
     PlatformConfiguration,
@@ -88,16 +91,10 @@ class PlatformSettingsMutation:
                 raise ValidationError(
                     "Listing duration must be between 1 and 3650 days."
                 )
-            if not 1 <= config.max_listing_images <= 50:
-                raise ValidationError(
-                    "Maximum listing images must be between 1 and 50."
-                )
-            # Property listings have a fixed 7-photo maximum, so a higher
-            # platform minimum would make these categories unpublishable.
-            if not 1 <= config.min_listing_images <= min(config.max_listing_images, 7):
-                raise ValidationError(
-                    "Minimum listing images must be between 1 and the configured maximum (no higher than 7 for property listings)."
-                )
+            validate_listing_image_limits(
+                minimum=config.min_listing_images,
+                maximum=config.max_listing_images,
+            )
             if not 0 <= config.high_risk_threshold <= 100:
                 raise ValidationError("High-risk threshold must be between 0 and 100.")
             config.full_clean(exclude=("id", "singleton_key"))
