@@ -72,7 +72,7 @@ class AccountQuery:
             listing_to_type(x)
             for x in listing_queryset(Listing.objects.public()).filter(
                 saved_by__user=u
-            )[:6]
+            ).exclude(seller__user=u)[:6]
         ]
         return AccountOverviewType(
             saved_count=SavedListing.objects.filter(user=u).count(),
