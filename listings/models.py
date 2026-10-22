@@ -1,3 +1,5 @@
+import json
+
 from django.conf import settings
 from django.contrib.postgres.indexes import GinIndex
 from django.contrib.postgres.search import SearchVectorField
@@ -283,6 +285,14 @@ class ListingAttribute(UUIDTimeStampedModel):
 
     @property
     def value(self):
+        if self.field_type_snapshot == "multiselect":
+            if not self.text_value:
+                return []
+            try:
+                parsed = json.loads(self.text_value)
+                return parsed if isinstance(parsed, list) else [str(parsed)]
+            except (ValueError, TypeError):
+                return [self.text_value]
         if self.field_type_snapshot == "boolean":
             return self.boolean_value
         if self.field_type_snapshot == "number":
