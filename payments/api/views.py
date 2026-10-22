@@ -4,8 +4,8 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from payments.providers.factory import payment_provider_enabled
-from payments.tasks import sync_mercado_pago_order, sync_paystack_transaction
-from payments.webhooks import valid_mercado_pago_signature, valid_paystack_signature
+from payments.tasks import sync_paystack_transaction
+from payments.webhooks import valid_paystack_signature
 
 
 class PaystackWebhookView(APIView):
