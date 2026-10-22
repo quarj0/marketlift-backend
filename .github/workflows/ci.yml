@@ -56,3 +56,54 @@ jobs:
       - run: uv run python manage.py check
       - run: uv run python manage.py makemigrations --check --dry-run
       - run: uv run python manage.py test
+
+  deploy:
+    name: Queue Coolify production deployment
+    needs: verify
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/master' }}
+    runs-on: ubuntu-latest
+    environment: production
+    concurrency:
+      group: marketlift-api-production
+      cancel-in-progress: false
+    permissions:
+      contents: read
+    steps:
+      - name: Deploy through private SSH tunnel
+        env:
+          CONTABO_HOST: ${{ vars.CONTABO_HOST }}
+          COOLIFY_APP_UUID: ${{ vars.COOLIFY_APP_UUID }}
+          CONTABO_SSH_PRIVATE_KEY: ${{ secrets.CONTABO_SSH_PRIVATE_KEY }}
+          CONTABO_SSH_KNOWN_HOSTS: ${{ secrets.CONTABO_SSH_KNOWN_HOSTS }}
+          COOLIFY_DEPLOY_TOKEN: ${{ secrets.COOLIFY_DEPLOY_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          for variable in CONTABO_HOST COOLIFY_APP_UUID CONTABO_SSH_PRIVATE_KEY CONTABO_SSH_KNOWN_HOSTS COOLIFY_DEPLOY_TOKEN; do
+            if [[ -z "${!variable:-}" ]]; then
+              echo "::error::Missing deployment configuration: ${variable}"
+              exit 1
+            fi
+          done
+
+          install -d -m 700 "$HOME/.ssh"
+          printf '%s\n' "$CONTABO_SSH_PRIVATE_KEY" > "$HOME/.ssh/marketlift_deploy"
+          chmod 600 "$HOME/.ssh/marketlift_deploy"
+          printf '%s\n' "$CONTABO_SSH_KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
+          chmod 600 "$HOME/.ssh/known_hosts"
+
+          # Only forward Coolify's localhost-bound port; no remote shell access.
+          ssh -fN -o BatchMode=yes -o IdentitiesOnly=yes \
+            -o StrictHostKeyChecking=yes -o ExitOnForwardFailure=yes \
+            -o ConnectTimeout=20 -o ServerAliveInterval=20 \
+            -i "$HOME/.ssh/marketlift_deploy" \
+            -L 127.0.0.1:18000:127.0.0.1:8000 \
+            "deploy@${CONTABO_HOST}"
+
+          # A successful response means deployment has been queued, not
+          # necessarily that the release has passed its health checks.
+          curl --fail-with-body --show-error --silent --max-time 40 \
+            --request POST \
+            --header "Authorization: Bearer ${COOLIFY_DEPLOY_TOKEN}" \
+            --header "Accept: application/json" \
+            "http://127.0.0.1:18000/api/v1/deploy?uuid=${COOLIFY_APP_UUID}"
