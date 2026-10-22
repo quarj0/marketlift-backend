@@ -1,3 +1,5 @@
+from uuid import UUID
+
 import strawberry
 from django.conf import settings
 from django.core.exceptions import ValidationError
@@ -88,7 +90,13 @@ def _listing(value: str) -> Listing:
         "seller", "seller__user", "category", "category__parent"
     )
     try:
-        return query.get(Q(pk=value) | Q(slug=value))
+        listing_uuid = UUID(str(value))
+    except (TypeError, ValueError, AttributeError):
+        listing_uuid = None
+    try:
+        if listing_uuid is not None:
+            return query.get(Q(pk=listing_uuid) | Q(slug=value))
+        return query.get(slug=value)
     except (Listing.DoesNotExist, ValueError) as exc:
         raise not_found_error("Listing", code="LISTING_NOT_FOUND") from exc
 
