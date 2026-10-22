@@ -4,6 +4,7 @@ from accounts.models import User
 from categories.models import Category
 from listings.graphql.mutations import _require_other_seller_listing
 from listings.models import Listing, SavedListing
+from listings.querysets import with_listing_card_data
 from marketlift.graphql.errors import DomainGraphQLError
 from sellers.models import SellerProfile
 
@@ -42,3 +43,10 @@ class SellerCannotSaveOwnListingTests(TestCase):
         self.assertTrue(
             SavedListing.objects.filter(user=self.buyer, listing=self.listing).exists()
         )
+
+    def test_existing_owner_save_does_not_inflate_public_favorite_count(self):
+        # Legacy self-saves can exist from before ownership was enforced.
+        SavedListing.objects.create(user=self.owner, listing=self.listing)
+        SavedListing.objects.create(user=self.buyer, listing=self.listing)
+        row = with_listing_card_data(Listing.objects.filter(pk=self.listing.pk)).get()
+        self.assertEqual(row.favorite_count, 1)
