@@ -8,7 +8,7 @@ Supported built-in profiles:
 
 | Code | Country | Locale | Currency | Default service-payment provider | Identity label |
 | --- | --- | --- | --- | --- | --- |
-| BR | Brazil | pt-BR | BRL | Mercado Pago | CPF |
+| BR | Brazil | pt-BR | BRL | Disabled (no BRL seller billing) | CPF |
 | GH | Ghana | en-GH | GHS | Paystack | Ghana Card |
 | NG | Nigeria | en-NG | NGN | Paystack | NIN |
 | KE | Kenya | en-KE | KES | Paystack | National ID |
@@ -55,16 +55,14 @@ The migration copies existing legacy prices only into the bootstrap/default mark
 
 ## Secrets stay outside the database
 
-Admin settings choose `paystack`, `mercado_pago`, or `disabled`; secret credentials remain environment/secret-store values:
+Admin settings choose `paystack` for supported markets or `disabled`; secret credentials remain environment/secret-store values:
 
 ```env
 PAYSTACK_SECRET_KEY=...
 PAYSTACK_PUBLIC_KEY=...
-MERCADO_PAGO_ACCESS_TOKEN=...
-MERCADO_PAGO_WEBHOOK_SECRET=...
 ```
 
-Buyer-to-seller transactions remain outside Marketlift. Payment adapters only charge sellers for Marketlift plans/promotions.
+Seller-plan and promotion billing use Paystack where supported. Brazil seller billing remains disabled until a supported BRL processor is integrated. Buyer-to-seller transactions use the separately gated Stripe Connect commerce integration.
 
 ## Identity verification
 
