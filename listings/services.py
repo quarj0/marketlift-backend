@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+
 from decimal import Decimal, InvalidOperation
 from datetime import date
 
@@ -150,6 +152,27 @@ def _stored_listing_location(listing: Listing) -> dict:
 
 
 def _validate_scalar(field: CategoryField, value):
+    if field.field_type == CategoryField.FieldType.MULTISELECT:
+        if isinstance(value, str):
+            value = [value]  # Legacy single-choice values.
+        if not isinstance(value, list) or not 1 <= len(value) <= 12:
+            raise ValidationError({field.key: f"Choose at least one valid {field.label}."})
+        options = {
+            token.casefold(): option_value
+            for option_value, option_label in field.options.filter(active=True).values_list("value", "label")
+            for token in (option_value, option_label)
+        }
+        selected = []
+        for item in value:
+            if not isinstance(item, str) or not item.strip():
+                raise ValidationError({field.key: f"Invalid choice for {field.label}."})
+            canonical = options.get(item.strip().casefold())
+            if canonical is None:
+                raise ValidationError({field.key: f"Invalid choice for {field.label}."})
+            if canonical not in selected:
+                selected.append(canonical)
+        return selected
+
     if field.field_type in {
         CategoryField.FieldType.TEXT,
         CategoryField.FieldType.TEXTAREA,
@@ -253,7 +276,7 @@ def validate_listing_payload(
     normalized: dict[str, tuple[CategoryField, object]] = {}
     for field in fields:
         raw = attributes.get(field.key)
-        if raw is None or raw == "":
+        if raw is None or raw == "" or raw == []:
             if field.required:
                 errors[field.key] = f"{field.label} is required."
             continue
@@ -344,7 +367,9 @@ def _write_attributes(
             "number_value": None,
             "boolean_value": None,
         }
-        if field.field_type == CategoryField.FieldType.NUMBER:
+        if field.field_type == CategoryField.FieldType.MULTISELECT:
+            defaults["text_value"] = json.dumps(value, ensure_ascii=False)
+        elif field.field_type == CategoryField.FieldType.NUMBER:
             defaults["number_value"] = value
         elif field.field_type == CategoryField.FieldType.BOOLEAN:
             defaults["boolean_value"] = value
