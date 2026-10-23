@@ -27,6 +27,12 @@ class VerificationSubmission(UUIDTimeStampedModel):
         on_delete=models.CASCADE,
         related_name="verification_submissions",
     )
+    tier = models.PositiveSmallIntegerField(
+        default=1, choices=((1, "Seller details"), (2, "Payment identity"))
+    )
+    verification_url = models.URLField(max_length=1000, blank=True)
+    workflow_id = models.CharField(max_length=80, blank=True)
+    consented_at = models.DateTimeField(null=True, blank=True)
     status = models.CharField(
         max_length=16, choices=Status.choices, default=Status.PENDING
     )
@@ -79,7 +85,7 @@ class VerificationSubmission(UUIDTimeStampedModel):
         ]
         constraints = [
             models.UniqueConstraint(
-                fields=("seller",),
+                fields=("seller", "tier"),
                 condition=models.Q(status__in=("pending", "review")),
                 name="verifications_one_open_per_seller",
             )
@@ -95,12 +101,27 @@ class VerificationSubmission(UUIDTimeStampedModel):
     def save(self, *args, **kwargs):
         if self.pk:
             previous = type(self).objects.filter(pk=self.pk).values("status").first()
-            if previous and previous["status"] in {
-                self.Status.VERIFIED,
-                self.Status.REJECTED,
-            }:
+            if (
+                self.provider != "didit"
+                and previous
+                and previous["status"]
+                in {
+                    self.Status.VERIFIED,
+                    self.Status.REJECTED,
+                }
+            ):
                 if self.status != previous["status"]:
                     raise ValidationError(
                         "A final verification decision cannot be changed."
                     )
         super().save(*args, **kwargs)
+
+
+class VerifiedIdentityClaim(UUIDTimeStampedModel):
+    """One CPF per seller; a unique claim serializes simultaneous approvals.
+
+    Only the keyed digest is retained, never the CPF or biometric media.
+    """
+
+    seller = models.OneToOneField("sellers.SellerProfile", on_delete=models.CASCADE)
+    identity_digest = models.CharField(max_length=64, unique=True)

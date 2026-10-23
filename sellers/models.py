@@ -29,6 +29,7 @@ class SellerProfile(UUIDTimeStampedModel):
     )
     activated_at = models.DateTimeField(auto_now_add=True)
     verified_at = models.DateTimeField(null=True, blank=True)
+    payment_verified_at = models.DateTimeField(null=True, blank=True)
 
     is_suspended = models.BooleanField(default=False)
     suspended_at = models.DateTimeField(null=True, blank=True)
@@ -48,6 +49,21 @@ class SellerProfile(UUIDTimeStampedModel):
     @property
     def verified(self) -> bool:
         return self.verified_at is not None
+
+    @property
+    def payment_verified(self) -> bool:
+        # Query current evidence: a cached SellerProfile must not bypass a later
+        # webhook revocation when checkout or a withdrawal is being processed.
+        return (
+            type(self)
+            .objects.filter(
+                pk=self.pk,
+                verified_at__isnull=False,
+                payment_verified_at__isnull=False,
+                is_suspended=False,
+            )
+            .exists()
+        )
 
 
 class SellerSettings(UUIDTimeStampedModel):

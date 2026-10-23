@@ -80,18 +80,6 @@ def _stripe_account_metadata(result: dict, *, status: str) -> dict:
     }
 
 
-def _mark_seller_verified_from_stripe(seller, *, active: bool) -> None:
-    """Let successful Stripe KYC satisfy commerce-seller verification.
-
-    Classified-only sellers can still use Marketlift's independent verification
-    workflow. We never unset an existing verification if Stripe later requests an
-    update; instead the payment capability is restricted until Stripe is current.
-    """
-    if active and not seller.verified:
-        seller.verified_at = timezone.now()
-        seller.save(update_fields=("verified_at", "updated_at"))
-
-
 def _apply_stripe_account_snapshot(
     account: SellerPaymentAccount,
     result: dict,
@@ -114,10 +102,6 @@ def _apply_stripe_account_snapshot(
             "metadata",
             "updated_at",
         )
-    )
-    _mark_seller_verified_from_stripe(
-        account.seller,
-        active=status == SellerPaymentAccount.Status.ACTIVE,
     )
     return account
 
@@ -451,6 +435,8 @@ def _payout_batch_key(*, seller_id, settlements: list[Settlement]) -> str:
 
 def withdraw_available_balance(*, seller) -> dict:
     require_stripe_commerce_ready()
+    if not seller.payment_verified:
+        raise ValidationError("Complete Tier 2 identity verification before withdrawing funds.")
     release_due_settlements(seller=seller)
     provider = get_commerce_provider()
     if provider.code != "stripe":

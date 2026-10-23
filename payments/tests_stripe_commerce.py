@@ -38,6 +38,8 @@ class StripeCommerceTests(TestCase):
         self.seller = SellerProfile.objects.create(
             user=self.seller_user,
             display_name="Stripe Shop",
+            verified_at=timezone.now(),
+            payment_verified_at=timezone.now(),
             country_code="BR",
         )
         self.category = Category.objects.create(
@@ -140,9 +142,31 @@ class StripeCommerceTests(TestCase):
         self.assertIsNotNone(self.seller.verified_at)
         return account
 
-    def test_connect_onboarding_can_satisfy_commerce_seller_verification(self):
-        self._activate_with_stripe_webhook()
+    def test_connect_approval_does_not_grant_marketlift_identity_tiers(self):
+        from commerce.stripe_runtime import _apply_stripe_account_snapshot
 
+        self.seller.verified_at = None
+        self.seller.payment_verified_at = None
+        self.seller.save(update_fields=("verified_at", "payment_verified_at"))
+        account = SellerPaymentAccount.objects.create(
+            seller=self.seller, provider="stripe"
+        )
+        _apply_stripe_account_snapshot(
+            account,
+            {
+                "configuration": {
+                    "recipient": {
+                        "capabilities": {
+                            "stripe_balance": {"stripe_transfers": {"status": "active"}}
+                        }
+                    }
+                },
+                "requirements": {"summary": {"minimum_deadline": {"status": "none"}}},
+            },
+        )
+        self.seller.refresh_from_db()
+        self.assertIsNone(self.seller.verified_at)
+        self.assertIsNone(self.seller.payment_verified_at)
 
     def test_live_connect_status_is_refreshed_from_stripe(self):
         account = self._activate_with_stripe_webhook()

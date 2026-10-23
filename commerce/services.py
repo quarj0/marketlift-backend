@@ -84,6 +84,8 @@ def listing_commerce_state(listing: Listing) -> dict:
     account = _payment_account_for_seller(listing.seller)
 
     reasons: list[str] = []
+    if not listing.seller.payment_verified:
+        reasons.append("seller_payment_identity_required")
     if not stripe_commerce_ready():
         reasons.append("commerce_not_enabled")
     if policy.mode == CategoryCommercePolicy.Mode.DISABLED:
@@ -200,6 +202,8 @@ def configure_listing_commerce(
 ) -> ListingCommerceSettings:
     if checkout_enabled:
         require_stripe_commerce_ready()
+        if not listing.seller.payment_verified:
+            raise ValidationError("Complete Tier 2 identity verification before enabling online checkout.")
     policy = resolve_category_policy(listing.category)
     if checkout_enabled and policy.mode == CategoryCommercePolicy.Mode.DISABLED:
         raise ValidationError("Checkout is disabled for this category.")

@@ -24,7 +24,7 @@ def _get(id):
         return VerificationSubmission.objects.select_related(
             "seller", "seller__user"
         ).get(pk=str(id))
-    except (VerificationSubmission.DoesNotExist, ValueError) as exc:
+    except (VerificationSubmission.DoesNotExist, ValueError, ValidationError) as exc:
         raise not_found_error("Verification", code="VERIFICATION_NOT_FOUND") from exc
 
 
@@ -36,6 +36,22 @@ class VerificationMutation:
     ) -> VerificationType:
         seller = require_seller(info)
         try:
+            from verifications.didit_services import available, submit_details
+
+            if available(seller):
+                if input.country_code not in (
+                    None,
+                    "BR",
+                ) or input.identity_type not in (None, "cpf"):
+                    raise ValidationError("Brazil verification requires a CPF.")
+                item = submit_details(
+                    seller=seller,
+                    cpf=input.identity_number or input.cpf or "",
+                    legal_name=input.legal_name,
+                    birth_date=input.birth_date,
+                    consent=input.consent,
+                )
+                return verification_to_type(item)
             item = submit_verification(
                 seller=seller,
                 identity_number=input.identity_number,
@@ -52,6 +68,66 @@ class VerificationMutation:
             )
         except ValidationError as exc:
             raise validation_error(exc, code="VERIFICATION_VALIDATION_ERROR") from exc
+        return verification_to_type(item)
+
+    @strawberry.mutation
+    def start_payment_identity_verification(
+        self, info: strawberry.Info, consent: bool
+    ) -> VerificationType:
+        from verifications.didit_services import start_payment_verification
+
+        try:
+            item = start_payment_verification(
+                seller=require_seller(info), consent=consent
+            )
+        except ValidationError as exc:
+            raise validation_error(exc, code="VERIFICATION_VALIDATION_ERROR") from exc
+        return verification_to_type(item)
+
+    @strawberry.mutation
+    def refresh_seller_verification(
+        self, info: strawberry.Info, id: strawberry.ID
+    ) -> VerificationType:
+        from verifications.didit_services import refresh
+
+        seller = require_seller(info)
+        try:
+            item = VerificationSubmission.objects.get(
+                pk=str(id), seller=seller, provider="didit"
+            )
+        except (
+            VerificationSubmission.DoesNotExist,
+            ValueError,
+            ValidationError,
+        ) as exc:
+            raise not_found_error("Verification") from exc
+        # Limit provider reads independently from billable verification attempts.
+        from django.core.cache import cache
+
+        key = f"didit:refresh:{item.pk}"
+        if cache.add(key, True, timeout=10):
+            try:
+                item = refresh(item)
+            except ValidationError as exc:
+                cache.delete(key)
+                raise validation_error(
+                    exc, code="VERIFICATION_REFRESH_UNAVAILABLE"
+                ) from exc
+        return verification_to_type(item)
+
+    @strawberry.mutation
+    def refresh_didit_verification(
+        self, info: strawberry.Info, id: strawberry.ID
+    ) -> VerificationType:
+        from verifications.didit_services import refresh
+
+        require_staff(info, roles={"admin", "moderator"})
+        try:
+            item = refresh(_get(id))
+        except ValidationError as exc:
+            raise validation_error(
+                exc, code="VERIFICATION_REFRESH_UNAVAILABLE"
+            ) from exc
         return verification_to_type(item)
 
     @strawberry.mutation
