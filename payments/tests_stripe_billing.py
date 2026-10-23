@@ -162,3 +162,27 @@ class StripeBillingWebhookTests(TestCase):
         )
         self.assertEqual(response.status_code, 400)
         self.assertFalse(SellerSubscription.objects.filter(seller=self.seller).exists())
+
+    def test_invalid_stripe_signature_is_rejected(self):
+        response = self.client.post(
+            self.URL, data="{}", content_type="application/json",
+            HTTP_STRIPE_SIGNATURE="t=invalid,v1=invalid",
+        )
+        self.assertEqual(response.status_code, 400)
+
+    @patch("payments.stripe_billing_webhook.stripe.Webhook.construct_event")
+    @patch("payments.stripe_billing_webhook.StripeBillingProvider.get_order")
+    def test_unpaid_checkout_never_creates_subscription(self, get_order, verify):
+        verify.return_value = self._event()
+        get_order.return_value = ProviderResult(
+            order_id="cs_test_123", status="pending",
+            amount=Decimal("59.90"), currency="BRL",
+        )
+        response = self.client.post(
+            self.URL, data="{}", content_type="application/json",
+            HTTP_STRIPE_SIGNATURE="fixture",
+        )
+        self.assertEqual(response.status_code, 200)
+        self.payment.refresh_from_db()
+        self.assertEqual(self.payment.status, Payment.Status.PENDING)
+        self.assertFalse(SellerSubscription.objects.filter(seller=self.seller).exists())
