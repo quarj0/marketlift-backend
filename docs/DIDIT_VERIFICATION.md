@@ -37,12 +37,15 @@ origin to the Didit application's allowed callback origins. The callback is
 
 Configure a V3 webhook destination at:
 `https://<backend-origin>/api/v1/webhooks/didit/`
-Subscribe to `status.updated` and `data.updated`, and keep the destination secret
-in `DIDIT_WEBHOOK_SECRET`. The handler requires `X-Signature-V2` (or its previous
-signature during Didit's rotation overlap), checks the signed timestamp against
-`X-Timestamp` within 5 minutes, then retrieves the current decision with the API
-key. The deprecated simple signature is not accepted. Production rejects events
-whose environment is not `live`. Failed retrievals return 503 so Didit can retry.
+Subscribe to the explicit events described in [Didit webhook setup](DIDIT_WEBHOOKS.md).
+The endpoint verifies V2 canonical JSON or the full raw-body signature, checks
+only the signed body timestamp within five minutes, and commits a durable,
+idempotent inbox receipt before acknowledging HTTP 200. Deprecated simple
+signatures are not accepted. A Celery worker and one beat instance process the
+inbox asynchronously, retrieve current session decisions, and retry failures
+without relying on Didit's short delivery retry window. Configure the destination
+secret in `DIDIT_WEBHOOK_SECRET` and deploy migration 0004. Follow the linked guide
+for the dev destination, recovery commands, event scope and acceptance checks.
 
 ## Tier 1: seller details
 

@@ -1,6 +1,7 @@
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import models
+from django.utils import timezone
 
 from marketlift.common.models import UUIDTimeStampedModel
 
@@ -125,3 +126,55 @@ class VerifiedIdentityClaim(UUIDTimeStampedModel):
 
     seller = models.OneToOneField("sellers.SellerProfile", on_delete=models.CASCADE)
     identity_digest = models.CharField(max_length=64, unique=True)
+
+
+class DiditWebhookEvent(UUIDTimeStampedModel):
+    """Durable inbox containing only the authenticated routing envelope, never KYC data."""
+
+    deduplication_key = models.CharField(max_length=64, unique=True)
+    event_id = models.CharField(max_length=36, blank=True)
+    application_id = models.CharField(max_length=36, blank=True)
+    environment = models.CharField(max_length=8)
+    webhook_type = models.CharField(max_length=40)
+    resource_kind = models.CharField(max_length=20)
+    resource_id = models.CharField(max_length=160)
+    provider_status = models.CharField(max_length=64, blank=True)
+    provider_created_at = models.PositiveBigIntegerField()
+    attempts = models.PositiveIntegerField(default=0)
+    next_attempt_at = models.DateTimeField(default=timezone.now)
+    processed_at = models.DateTimeField(null=True, blank=True)
+    last_error = models.CharField(max_length=40, blank=True)
+    exhausted = models.BooleanField(default=False)
+
+    class Meta:
+        indexes = [
+            models.Index(
+                fields=("exhausted", "processed_at", "next_attempt_at"),
+                name="didit_inbox_ready_idx",
+            )
+        ]
+
+
+class DiditResourceState(UUIDTimeStampedModel):
+    """Latest signed provider status; independent of seller grants and Stripe state."""
+
+    application_id = models.CharField(max_length=36, blank=True)
+    environment = models.CharField(max_length=8)
+    resource_kind = models.CharField(max_length=20)
+    resource_id = models.CharField(max_length=160)
+    provider_status = models.CharField(max_length=64, blank=True)
+    provider_created_at = models.PositiveBigIntegerField()
+    last_event = models.ForeignKey(DiditWebhookEvent, on_delete=models.PROTECT)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=(
+                    "application_id",
+                    "environment",
+                    "resource_kind",
+                    "resource_id",
+                ),
+                name="didit_unique_resource",
+            )
+        ]

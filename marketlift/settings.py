@@ -337,6 +337,10 @@ CELERY_TASK_TRACK_STARTED = True
 CELERY_TASK_TIME_LIMIT = int(os.getenv("CELERY_TASK_TIME_LIMIT", "300"))
 CELERY_TIMEZONE = TIME_ZONE
 CELERY_BEAT_SCHEDULE = {
+    "drain-didit-webhooks": {
+        "task": "verifications.tasks.drain_didit_webhook_events",
+        "schedule": 10.0,
+    },
     "expire-due-seller-subscriptions": {
         "task": "subscriptions.tasks.expire_due_seller_subscriptions",
         "schedule": 3600.0,

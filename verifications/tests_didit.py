@@ -20,6 +20,7 @@ from .didit import DiditClient, DiditUnavailable, safe_session_url
 from .didit_services import submit_details, start_payment_verification, refresh
 from .models import VerificationSubmission as V, VerifiedIdentityClaim
 from .services import approve_verification
+from .tasks import drain_didit_webhook_events
 
 CPF = "52998224725"  # Public checksum test fixture, not a real applicant.
 DOB = date(1992, 4, 15)
@@ -203,8 +204,47 @@ class DiditVerificationTests(TestCase):
         }
         self.assertEqual(self.webhook(event).status_code, 200)
         self.assertEqual(self.webhook(event).status_code, 200)
+        self.client_provider.decision.assert_not_called()
+        self.assertEqual(drain_didit_webhook_events(), 1)
+        self.assertEqual(drain_didit_webhook_events(), 0)
         self.assertEqual(self.client_provider.decision.call_count, 1)
         self.assertTrue(self.seller.payment_verified)
+
+    def test_webhook_approval_requires_evidence_and_current_expiry_revokes_payment(
+        self,
+    ):
+        item = self.payment_attempt()
+        decision = self.decision(item)
+        decision["liveness_checks"] = []
+        self.client_provider.decision.return_value = decision
+        event = {
+            "event_id": str(uuid4()),
+            "session_id": item.provider_reference,
+            "timestamp": int(time.time()),
+            "webhook_type": "status.updated",
+            "status": "Approved",
+            "environment": "sandbox",
+            "decision": self.decision(item),
+        }
+        self.assertEqual(self.webhook(event).status_code, 200)
+        self.assertEqual(drain_didit_webhook_events(), 1)
+        item.refresh_from_db()
+        self.assertEqual(item.status, V.Status.REVIEW)
+        self.assertFalse(self.seller.payment_verified)
+        self.client_provider.decision.return_value = self.decision(item)
+        event["event_id"] = str(uuid4())
+        event["status"] = "Declined"  # Old envelope; current API result wins.
+        self.assertEqual(self.webhook(event).status_code, 200)
+        self.assertEqual(drain_didit_webhook_events(), 1)
+        self.assertTrue(self.seller.payment_verified)
+        decision = self.decision(item)
+        decision["status"] = "KYC Expired"
+        self.client_provider.decision.return_value = decision
+        event["event_id"] = str(uuid4())
+        event["status"] = "Approved"  # Old approval cannot restore expired KYC.
+        self.assertEqual(self.webhook(event).status_code, 200)
+        self.assertEqual(drain_didit_webhook_events(), 1)
+        self.assertFalse(self.seller.payment_verified)
 
     def test_missing_liveness_face_or_cpf_identity_never_grants_tier2(self):
         item = self.payment_attempt()
