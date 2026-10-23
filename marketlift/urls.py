@@ -3,6 +3,7 @@ from django.contrib import admin
 from django.urls import include, path
 from django.views.decorators.cache import never_cache
 from commerce.stripe_webhooks import stripe_connect_webhook, stripe_webhook
+from payments.stripe_billing_webhook import stripe_billing_webhook
 from marketlift.api.views import market_profile
 from marketlift.graphql.schema import schema
 from marketlift.graphql.views import MarketliftGraphQLView
@@ -10,6 +11,7 @@ from marketlift.graphql.views import MarketliftGraphQLView
 urlpatterns = [
     path("admin/", admin.site.urls),
     path("api/v1/webhooks/stripe/", stripe_webhook, name="stripe-webhook"),
+    path("api/v1/webhooks/stripe/billing/", stripe_billing_webhook, name="stripe-billing-webhook"),
     path(
         "api/v1/webhooks/stripe/connect/",
         stripe_connect_webhook,
