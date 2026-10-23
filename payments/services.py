@@ -34,7 +34,7 @@ def _money(value) -> Decimal:
 def _status_from_provider(status: str, detail: str = ""):
     status = (status or "").lower()
     detail = (detail or "").lower()
-    if status in {"processed", "success", "successful"} or detail == "accredited":
+    if status in {"processed", "success", "successful", "paid"} or detail == "accredited":
         return Payment.Status.PAID
     if status in {"refunded", "reversed"} or detail in {"refunded", "reversed"}:
         return Payment.Status.REFUNDED
@@ -295,11 +295,14 @@ def sync_payment_from_provider(
     payment.provider_status_detail = result.status_detail
     payment.checkout_data = result.checkout_data or payment.checkout_data or {}
     new = _status_from_provider(result.status, result.status_detail)
-    if (
-        payment.status in {Payment.Status.PAID, Payment.Status.REFUNDED}
-        and new == Payment.Status.PENDING
-    ):
-        new = payment.status
+    # Provider notifications may arrive out of order. Once fulfilled, a
+    # delayed expiration/failure must not cancel the purchased entitlement.
+    if payment.status == Payment.Status.REFUNDED:
+        new = Payment.Status.REFUNDED
+    elif payment.status == Payment.Status.PAID and new in {
+        Payment.Status.PENDING, Payment.Status.CANCELLED, Payment.Status.FAILED
+    }:
+        new = Payment.Status.PAID
     payment.status = new
     now = timezone.now()
     if new == Payment.Status.PAID and not payment.paid_at:
