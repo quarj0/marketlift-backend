@@ -107,3 +107,119 @@ jobs:
             --header "Authorization: Bearer ${COOLIFY_DEPLOY_TOKEN}" \
             --header "Accept: application/json" \
             "http://127.0.0.1:18000/api/v1/deploy?uuid=${COOLIFY_APP_UUID}"
+  deploy-dev:
+    name: Queue Coolify development deployment
+    needs: verify
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/dev' }}
+    runs-on: ubuntu-latest
+    environment: development
+    concurrency:
+      group: marketlift-api-development
+      cancel-in-progress: false
+    permissions:
+      contents: read
+    steps:
+      - name: Validate the isolated development deployment settings
+        env:
+          CONTABO_DEV_HOST: ${{ vars.CONTABO_DEV_HOST }}
+          COOLIFY_DEV_APP_UUID: ${{ vars.COOLIFY_DEV_APP_UUID }}
+          CONTABO_DEV_SSH_PRIVATE_KEY: ${{ secrets.CONTABO_DEV_SSH_PRIVATE_KEY }}
+          CONTABO_DEV_SSH_KNOWN_HOSTS: ${{ secrets.CONTABO_DEV_SSH_KNOWN_HOSTS }}
+          COOLIFY_DEV_READ_TOKEN: ${{ secrets.COOLIFY_DEV_READ_TOKEN }}
+          COOLIFY_DEV_DEPLOY_TOKEN: ${{ secrets.COOLIFY_DEV_DEPLOY_TOKEN }}
+          GITHUB_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          for variable in CONTABO_DEV_HOST COOLIFY_DEV_APP_UUID CONTABO_DEV_SSH_PRIVATE_KEY CONTABO_DEV_SSH_KNOWN_HOSTS COOLIFY_DEV_READ_TOKEN COOLIFY_DEV_DEPLOY_TOKEN; do
+            if [[ -z "${!variable:-}" ]]; then
+              echo "::error::Missing development deployment configuration: ${variable}"
+              exit 1
+            fi
+          done
+
+          # Fail closed if GitHub advanced while this specific commit was being
+          # tested. Coolify builds the HEAD of its configured branch, not the
+          # commit that this Actions job checked out.
+          remote_sha="$(curl --fail --silent --show-error --max-time 20 \
+            --header "Authorization: Bearer ${GITHUB_TOKEN}" \
+            --header "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/${GITHUB_REPOSITORY}/git/ref/heads/dev" \
+            | python3 -c 'import json,sys; print(json.load(sys.stdin)["object"]["sha"])')"
+          if [[ "${remote_sha}" != "${GITHUB_SHA}" ]]; then
+            echo "::notice::dev has advanced to ${remote_sha}; a newer workflow will deploy it."
+            exit 0
+          fi
+
+          install -d -m 700 "$HOME/.ssh"
+          printf '%s\n' "$CONTABO_DEV_SSH_PRIVATE_KEY" > "$HOME/.ssh/marketlift_dev_deploy"
+          chmod 600 "$HOME/.ssh/marketlift_dev_deploy"
+          printf '%s\n' "$CONTABO_DEV_SSH_KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
+          chmod 600 "$HOME/.ssh/known_hosts"
+
+          # Coolify API is bound to localhost on the Contabo VPS.
+          # SSH tunnelling leaves it private and requires no public API port.
+          ssh -fN -o BatchMode=yes -o IdentitiesOnly=yes \
+            -o StrictHostKeyChecking=yes -o ExitOnForwardFailure=yes \
+            -o ConnectTimeout=20 -o ServerAliveInterval=20 \
+            -i "$HOME/.ssh/marketlift_dev_deploy" \
+            -L 127.0.0.1:18001:127.0.0.1:8000 \
+            "deploy@${CONTABO_DEV_HOST}"
+
+          # The read-only token verifies this UUID is exactly the staging
+          # application, not production. The separate deploy token only queues.
+          application_json="$(mktemp)"
+          trap 'rm -f "$application_json"' EXIT
+          curl --fail-with-body --silent --show-error --max-time 30 \
+            --header "Authorization: Bearer ${COOLIFY_DEV_READ_TOKEN}" \
+            --header "Accept: application/json" \
+            "http://127.0.0.1:18001/api/v1/applications/${COOLIFY_DEV_APP_UUID}" \
+            --output "$application_json"
+
+          python3 - "$application_json" <<'PY'
+          import json
+          import os
+          import sys
+          from urllib.parse import urlparse
+
+          with open(sys.argv[1], encoding="utf-8") as handle:
+              app = json.load(handle)
+
+          branch = str(app.get("git_branch") or "")
+          repository = str(app.get("git_repository") or "").lower()
+          hostnames = {
+              urlparse(value if "://" in value else "https://" + value).hostname
+              for value in str(app.get("fqdn") or "").split(",")
+              if value.strip()
+          }
+          if (
+              app.get("uuid") != os.environ["COOLIFY_DEV_APP_UUID"]
+              or branch != "dev"
+              or "quarj0/marketlift-backend" not in repository
+              or "api-dev.marketlift.com.br" not in hostnames
+              or "api.marketlift.com.br" in hostnames
+          ):
+              print("::error::Coolify UUID does not describe the isolated dev backend; deployment blocked.")
+              sys.exit(1)
+          print("Verified Coolify target: backend dev branch on api-dev.marketlift.com.br")
+          PY
+
+          # Recheck HEAD immediately before queuing to avoid deploying an
+          # untested intervening push to the dev branch.
+          remote_sha="$(curl --fail --silent --show-error --max-time 20 \
+            --header "Authorization: Bearer ${GITHUB_TOKEN}" \
+            --header "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/${GITHUB_REPOSITORY}/git/ref/heads/dev" \
+            | python3 -c 'import json,sys; print(json.load(sys.stdin)["object"]["sha"])')"
+          if [[ "${remote_sha}" != "${GITHUB_SHA}" ]]; then
+            echo "::notice::dev advanced during setup; skipping stale deployment."
+            exit 0
+          fi
+
+          curl --fail-with-body --silent --show-error --max-time 40 \
+            --request POST \
+            --header "Authorization: Bearer ${COOLIFY_DEV_DEPLOY_TOKEN}" \
+            --header "Accept: application/json" \
+            "http://127.0.0.1:18001/api/v1/deploy?uuid=${COOLIFY_DEV_APP_UUID}"
+
+          echo "::notice::Coolify queued the development build; check its Deployments page for the final health status."
