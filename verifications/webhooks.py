@@ -47,8 +47,13 @@ def didit_webhook(request):
         for header in ("X-Signature-V2", "X-Signature-V2-Previous")
     ):
         return JsonResponse({"error": "Invalid signature"}, status=401)
-    if settings.IS_PRODUCTION and payload.get("environment") != "live":
-        return JsonResponse({"error": "Live events required"}, status=400)
+    if (
+        settings.IS_PRODUCTION
+        and payload.get("environment") != settings.DIDIT_ENVIRONMENT
+    ):
+        return JsonResponse(
+            {"error": "Unexpected verification environment"}, status=400
+        )
     if payload.get("webhook_type") not in {
         "status.updated",
         "data.updated",

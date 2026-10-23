@@ -418,6 +418,30 @@ class DiditVerificationTests(TestCase):
         self.assertTrue(overview["detailsAvailable"])
         self.assertFalse(overview["paymentIdentityVerified"])
 
+    def test_staging_accepts_its_sandbox_without_weakening_production(self):
+        from verifications.didit import configured
+
+        item = self.payment_attempt()
+        decision = self.decision(item)
+        decision["environment"] = "sandbox"
+        self.client_provider.decision.return_value = decision
+        with override_settings(
+            IS_PRODUCTION=True, MARKETLIFT_ENV="staging", DIDIT_ENVIRONMENT="sandbox"
+        ):
+            self.assertTrue(configured(payment=True))
+            self.assertEqual(refresh(item).status, V.Status.VERIFIED)
+            event = {
+                "session_id": item.provider_reference,
+                "timestamp": int(time.time()),
+                "webhook_type": "status.updated",
+                "environment": "live",
+            }
+            self.assertEqual(self.webhook(event).status_code, 400)
+        with override_settings(
+            IS_PRODUCTION=True, MARKETLIFT_ENV="production", DIDIT_ENVIRONMENT="sandbox"
+        ):
+            self.assertFalse(configured(payment=True))
+
     def webhook(self, event, signature=None):
         raw = json.dumps(
             event, sort_keys=True, separators=(",", ":"), ensure_ascii=False

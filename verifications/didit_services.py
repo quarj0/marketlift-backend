@@ -383,7 +383,7 @@ def submit_details(*, seller, cpf, legal_name, birth_date, consent):
         try:
             decision = DiditClient().decision(reference)
             passed = (
-                decision.get("environment") == "live"
+                decision.get("environment") == settings.DIDIT_ENVIRONMENT
                 and decision.get("session_id") == reference
                 and decision.get("vendor_data") == str(item.id)
                 and str(decision.get("status", "")).casefold() == "approved"
@@ -482,7 +482,10 @@ def refresh(item):
             raise ValidationError(
                 "The verification response does not match this request."
             )
-        if settings.IS_PRODUCTION and decision.get("environment") != "live":
+        if (
+            settings.IS_PRODUCTION
+            and decision.get("environment") != settings.DIDIT_ENVIRONMENT
+        ):
             return _finish(
                 item.pk, status=V.Status.REVIEW, checks={"live_environment": False}
             )

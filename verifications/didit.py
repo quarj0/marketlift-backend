@@ -25,7 +25,14 @@ def configured(*, payment=False):
             not payment
             or (settings.DIDIT_TIER2_WORKFLOW_ID and settings.DIDIT_WEBHOOK_SECRET)
         )
-        and (not settings.IS_PRODUCTION or settings.DIDIT_ENVIRONMENT == "live")
+        # Staging deliberately uses production-strength cookie/HTTPS defaults,
+        # but its isolated database may use Didit's sandbox for acceptance tests.
+        and (
+            not settings.IS_PRODUCTION
+            or settings.MARKETLIFT_ENV == "staging"
+            or settings.DIDIT_ENVIRONMENT == "live"
+        )
+        and settings.DIDIT_ENVIRONMENT in {"sandbox", "live"}
     )
 
 

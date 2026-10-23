@@ -20,6 +20,13 @@ in frontend build variables, the Market table, Git, or chat:
 - `DIDIT_ENVIRONMENT`: `sandbox` for development, `live` in production. Production
   refuses configuration labelled sandbox. Use an actual live application key;
   changing this label does not convert a sandbox key into a live key.
+
+For the isolated dev domains, set `MARKETLIFT_ENV=staging` and
+`DIDIT_ENVIRONMENT=sandbox`. Staging keeps secure HTTPS/cookie defaults while
+accepting sandbox verification only in its separate database. Signed webhooks
+and retrieved decisions must match that configured environment. Use separate
+Didit credentials/workflows and Stripe test keys; never point staging at
+production data. Production/prod still requires live Didit results.
 - `MARKETLIFT_IDENTITY_VERIFICATION_ENABLED=true` after acceptance testing.
 
 Set Brazil's identity provider to `didit` in **Admin > Markets**. Existing generic
