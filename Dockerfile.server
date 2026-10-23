@@ -31,7 +31,7 @@ RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync \
         --frozen \
         --no-dev \
-        --no-managed-python \ 
+        --no-managed-python \
         --no-install-project
 
 # Now copy the application.
@@ -41,7 +41,7 @@ RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync \
         --frozen \
         --no-dev \
-        --no-managed-python 
+        --no-managed-python
 
 RUN /app/.venv/bin/python --version \
     && /app/.venv/bin/python -c "import daphne; print('Daphne import OK')"

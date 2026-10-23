@@ -49,7 +49,8 @@ def normalize_browser_origin(value: str) -> str:
 
 
 MARKETLIFT_ENV = os.getenv("MARKETLIFT_ENV", "development").strip().lower()
-IS_PRODUCTION = MARKETLIFT_ENV in {"production", "prod"}
+# Staging runs with the same secure-cookie / HTTPS defaults as production.
+IS_PRODUCTION = MARKETLIFT_ENV in {"production", "prod", "staging"}
 
 # Market/country configuration. Domain code uses ISO country/currency values and
 # provider interfaces; Brazil is only the compatibility default. A deployment can
@@ -84,6 +85,9 @@ ALLOWED_HOSTS = [
     "api.marketlift.com.br",
     "marketlift.com.br",
     "dash.marketlift.com.br",
+    # Only the isolated staging backend accepts this fixed hostname.
+    # No wildcard branch-preview hosts are trusted.
+    *(["api-dev.marketlift.com.br"] if MARKETLIFT_ENV == "staging" else []),
 ]
 
 INSTALLED_APPS = [
