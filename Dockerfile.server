@@ -46,6 +46,12 @@ RUN --mount=type=cache,target=/root/.cache/uv \
 RUN /app/.venv/bin/python --version \
     && /app/.venv/bin/python -c "import daphne; print('Daphne import OK')"
 
+# Static assets are immutable release artifacts; collect them in the image
+# rather than requiring the non-root runtime container to write at startup.
+# Use local build-time settings: no deployment secrets or database connection.
+RUN MARKETLIFT_ENV=development DJANGO_DEBUG=false \
+    /app/.venv/bin/python manage.py collectstatic --noinput
+
 FROM python:3.14.6-slim-bookworm AS runtime
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
