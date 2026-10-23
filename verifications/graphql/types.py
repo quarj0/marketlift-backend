@@ -5,6 +5,9 @@ import strawberry
 @strawberry.type
 class VerificationType:
     id: strawberry.ID
+    tier: int
+    verification_url: str | None
+    consented_at: datetime | None
     seller_id: strawberry.ID
     seller_name: str
     identity_country_code: str
@@ -36,3 +39,12 @@ class VerificationQueueSummaryType:
     review: int
     verified_today: int
     rejected_today: int
+
+
+@strawberry.type
+class SellerVerificationOverview:
+    tier1: VerificationType | None
+    tier2: VerificationType | None
+    details_available: bool
+    payments_available: bool
+    payment_identity_verified: bool

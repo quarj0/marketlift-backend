@@ -181,6 +181,13 @@ Pix/boleto are supported by the generalized service-payment checkout. Mercado Pa
 
 ## Identity verification
 
+Brazil now uses two distinct Didit verification tiers. See
+[Didit verification and rollout](DIDIT_VERIFICATION.md) for credentials, workflow
+requirements, webhook setup and live acceptance checks. Existing manual or
+Stripe-derived seller badges do not grant Tier 2: sellers must complete it before
+online checkout or withdrawals. Deploy the backend and migrations before the
+marketplace/admin clients. Stripe approval does not grant either Marketlift tier.
+
 The secure identity submission/storage/manual-review workflow remains available for sellers who do not use Stripe Connect. External country identity verification is adapter-driven. For a market that requires that separate provider, install and test the adapter before enabling it:
 
 ```dotenv

@@ -4,6 +4,9 @@ from .types import VerificationType
 def verification_to_type(item):
     return VerificationType(
         id=str(item.id),
+        tier=item.tier,
+        verification_url=item.verification_url or None,
+        consented_at=item.consented_at,
         seller_id=str(item.seller_id),
         seller_name=str(item.seller),
         identity_country_code=item.identity_country_code

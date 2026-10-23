@@ -1,5 +1,6 @@
 from marketlift.markets.profiles import get_market_profile
 from datetime import date
+from unittest.mock import patch
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
 from django.test import SimpleTestCase, TestCase, override_settings
@@ -68,6 +69,13 @@ class VerificationTests(TestCase):
 
 
 class MultiMarketIdentityNormalizationTests(SimpleTestCase):
+    def setUp(self):
+        # These pure normalization tests use their explicit settings, never a
+        # Redis market catalog left by a preceding database-backed test.
+        catalog = patch("marketlift.markets.service._db_market_rows", return_value=[])
+        catalog.start()
+        self.addCleanup(catalog.stop)
+
     @override_settings(
         MARKETLIFT_MARKET_COUNTRY_CODE="GH",
         MARKETLIFT_SUPPORTED_COUNTRY_CODES=("GH",),

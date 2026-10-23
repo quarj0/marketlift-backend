@@ -473,6 +473,13 @@ MARKETLIFT_IDENTITY_PROVIDER_READY = env_bool(
     "MARKETLIFT_IDENTITY_PROVIDER_READY", False
 )
 
+# Backend-only. The webhook secret is a real local HMAC key, not an outbound
+# proxy placeholder. Never expose any of these through NEXT_PUBLIC_*.
+DIDIT_API_KEY = env_text("DIDIT_API_KEY")
+DIDIT_WEBHOOK_SECRET = env_text("DIDIT_WEBHOOK_SECRET")
+DIDIT_TIER2_WORKFLOW_ID = env_text("DIDIT_TIER2_WORKFLOW_ID")
+DIDIT_ENVIRONMENT = env_text("DIDIT_ENVIRONMENT", "sandbox")
+
 # Stripe Connect is explicitly gated independently of seller subscriptions.
 MARKETLIFT_COMMERCE_ENABLED = env_bool("MARKETLIFT_COMMERCE_ENABLED", False)
 # Marketplace buyer/seller commerce. Stripe Connect is the production provider.

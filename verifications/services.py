@@ -263,6 +263,8 @@ def move_to_review(*, verification, actor, note: str = "", request=None):
 @transaction.atomic
 def approve_verification(*, verification, actor, note: str, request=None):
     require_identity_verification_enabled()
+    if verification.provider == "didit":
+        raise ValidationError("Didit verification must pass the provider checks. Refresh its result instead.")
     note = (note or "").strip()
     if verification.is_final:
         if verification.status == VerificationSubmission.Status.VERIFIED:

@@ -6,8 +6,10 @@ from commerce.stripe_webhooks import stripe_connect_webhook, stripe_webhook
 from marketlift.api.views import market_profile
 from marketlift.graphql.schema import schema
 from marketlift.graphql.views import MarketliftGraphQLView
+from verifications.webhooks import didit_webhook
 
 urlpatterns = [
+    path("api/v1/webhooks/didit/", didit_webhook, name="didit-webhook"),
     path("admin/", admin.site.urls),
     path("api/v1/webhooks/stripe/", stripe_webhook, name="stripe-webhook"),
     path(
