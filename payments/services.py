@@ -273,6 +273,9 @@ def _send_to_provider(*, payment, payer, card, request=None):
         )
         raise ValidationError(str(exc)) from exc
     sync_payment_from_provider(payment=payment, result=result, request=request)
+    # Keep the object returned by create_*_payment current, including for
+    # the mock provider's synchronous success used by existing tests.
+    payment.refresh_from_db()
 
 
 @transaction.atomic
@@ -280,6 +283,10 @@ def sync_payment_from_provider(
     *, payment: Payment, result: ProviderResult, request=None
 ):
     require_payments_enabled()
+    # A status refresh and an independently delivered Stripe/Paystack webhook
+    # can race. Serialize fulfillment on the *same* Payment row so entitlement
+    # activation never runs twice for the same provider charge.
+    payment = Payment.objects.select_for_update().get(pk=payment.pk)
     old = payment.status
     if result.currency and result.currency.upper() != payment.currency.upper():
         raise ValidationError(
