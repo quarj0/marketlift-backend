@@ -1,7 +1,10 @@
 from datetime import time
+import re
 
 import strawberry
 from django.core.exceptions import ValidationError
+from django.db import transaction
+from marketlift.location.validators import validate_location_strings
 from marketlift.graphql.auth import (
     request_from_info,
     require_staff,
@@ -72,11 +75,47 @@ class SellerMutation:
         return seller_to_type(seller)
 
     @strawberry.mutation
+    @transaction.atomic
     def update_my_seller_profile(
         self, info: strawberry.Info, input: SellerProfileInput
     ) -> SellerType:
         seller = require_seller(info)
         update_fields = []
+        if input.public_phone is not None:
+            phone = input.public_phone.strip()
+            if phone and not re.fullmatch(r"\+[1-9]\d{6,14}", phone):
+                raise validation_error(
+                    ValidationError(
+                        {"publicPhone": "Enter a valid phone number with country code."}
+                    ),
+                    code="SELLER_VALIDATION_ERROR",
+                )
+            seller.public_phone = phone
+            update_fields.append("public_phone")
+        if input.bio is not None:
+            if len(input.bio.strip()) > 240:
+                raise validation_error(
+                    ValidationError({"bio": "Bio must be 240 characters or fewer."}),
+                    code="SELLER_VALIDATION_ERROR",
+                )
+            seller.bio = input.bio.strip()
+            update_fields.append("bio")
+        if input.public_location is not None:
+            values = {
+                key: getattr(input.public_location, key).strip()
+                for key in ("state", "state_code", "city", "district")
+            }
+            try:
+                seller.public_location = (
+                    validate_location_strings(
+                        country_code=seller.country_code, **values
+                    )
+                    if any(values.values())
+                    else {}
+                )
+            except ValidationError as exc:
+                raise validation_error(exc, code="SELLER_VALIDATION_ERROR") from exc
+            update_fields.append("public_location")
         if input.display_name is not None:
             display_name = input.display_name.strip()
             if not display_name:
@@ -103,7 +142,11 @@ class SellerMutation:
             store_address = input.store_address.strip()
             if len(store_address) > 255:
                 raise validation_error(
-                    ValidationError({"storeAddress": "Store address must be 255 characters or fewer."}),
+                    ValidationError(
+                        {
+                            "storeAddress": "Store address must be 255 characters or fewer."
+                        }
+                    ),
                     code="SELLER_VALIDATION_ERROR",
                 )
             seller.store_address = store_address
@@ -113,7 +156,11 @@ class SellerMutation:
             closes_at = input.closes_at.strip() if input.closes_at is not None else None
             if bool(opens_at) != bool(closes_at):
                 raise validation_error(
-                    ValidationError({"workingHours": "Opening and closing times must be provided together."}),
+                    ValidationError(
+                        {
+                            "workingHours": "Opening and closing times must be provided together."
+                        }
+                    ),
                     code="SELLER_VALIDATION_ERROR",
                 )
             try:
@@ -121,14 +168,22 @@ class SellerMutation:
                 seller.closes_at = time.fromisoformat(closes_at) if closes_at else None
             except ValueError as exc:
                 raise validation_error(
-                    ValidationError({"workingHours": "Use valid 24-hour times, for example 09:00 and 18:00."}),
+                    ValidationError(
+                        {
+                            "workingHours": "Use valid 24-hour times, for example 09:00 and 18:00."
+                        }
+                    ),
                     code="SELLER_VALIDATION_ERROR",
                 ) from exc
             update_fields.extend(("opens_at", "closes_at"))
         if update_fields:
             update_fields.append("updated_at")
             seller.save(update_fields=tuple(update_fields))
-        return seller_to_type(seller)
+        if input.show_phone is not None:
+            preferences = SellerSettings.objects.get_or_create(user_profile=seller)[0]
+            preferences.show_phone = input.show_phone
+            preferences.save(update_fields=("show_phone", "updated_at"))
+        return seller_to_type(seller, owner=True)
 
     @strawberry.mutation
     def update_my_seller_settings(

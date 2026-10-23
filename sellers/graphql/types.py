@@ -27,6 +27,7 @@ class SellerType:
     is_followed: bool
     member_since: datetime
     location: LocationType
+    bio: str | None = None
 
 
 @strawberry.type
@@ -49,12 +50,24 @@ class AdminSellerType:
 
 
 @strawberry.input
+class SellerPublicLocationInput:
+    state: str = ""
+    state_code: str = ""
+    city: str = ""
+    district: str = ""
+
+
+@strawberry.input
 class SellerProfileInput:
     display_name: str | None = None
     seller_type: str | None = None
     store_address: str | None = None
     opens_at: str | None = None
     closes_at: str | None = None
+    public_phone: str | None = None
+    public_location: SellerPublicLocationInput | None = None
+    bio: str | None = None
+    show_phone: bool | None = None
 
 
 @strawberry.type

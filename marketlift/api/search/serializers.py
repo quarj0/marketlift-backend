@@ -25,7 +25,7 @@ def serialize_search_listing(listing) -> dict:
         primary = next(iter(listing.media.all()), None)
 
     seller = listing.seller
-    seller_name = seller.display_name or seller.user.full_name or "Seller"
+    seller_name = seller.display_name or "Seller"
     image = primary.content_url if primary is not None else None
 
     return {

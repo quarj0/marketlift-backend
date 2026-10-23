@@ -4,7 +4,7 @@ from marketlift.graphql.types import LocationType
 from .types import AdminSellerType, SellerType
 
 
-def seller_to_type(seller) -> SellerType:
+def seller_to_type(seller, *, owner=False) -> SellerType:
     user = seller.user
     total_conversations = int(getattr(seller, "total_conversations", 0) or 0)
     responded_conversations = int(getattr(seller, "responded_conversations", 0) or 0)
@@ -22,15 +22,26 @@ def seller_to_type(seller) -> SellerType:
         show_phone = True
     return SellerType(
         id=str(seller.id),
-        name=seller.display_name or user.full_name or user.email,
+        name=seller.display_name or "Seller",
         avatar_url=user.avatar_url or None,
-        phone=(user.phone or None) if show_phone else None,
+        phone=(seller.public_phone or None) if show_phone or owner else None,
+        bio=seller.bio or None,
         verified=seller.verified,
         seller_type=seller.seller_type,
         country_code=seller.country_code,
-        store_address=(seller.store_address or None) if seller.seller_type == "business" else None,
-        opens_at=(seller.opens_at.strftime("%H:%M") if seller.opens_at else None) if seller.seller_type == "business" else None,
-        closes_at=(seller.closes_at.strftime("%H:%M") if seller.closes_at else None) if seller.seller_type == "business" else None,
+        store_address=(
+            (seller.store_address or None) if seller.seller_type == "business" else None
+        ),
+        opens_at=(
+            (seller.opens_at.strftime("%H:%M") if seller.opens_at else None)
+            if seller.seller_type == "business"
+            else None
+        ),
+        closes_at=(
+            (seller.closes_at.strftime("%H:%M") if seller.closes_at else None)
+            if seller.seller_type == "business"
+            else None
+        ),
         is_suspended=seller.is_suspended,
         rating=float(seller.rating_average),
         reviews=seller.review_count,
@@ -41,11 +52,11 @@ def seller_to_type(seller) -> SellerType:
         is_followed=bool(getattr(seller, "viewer_follows", False)),
         member_since=seller.activated_at,
         location=LocationType(
-            country_code=user.country_code,
-            state=user.state,
-            state_code=user.state_code,
-            city=user.city,
-            district=user.district or None,
+            country_code=seller.country_code,
+            state=seller.public_location.get("state", ""),
+            state_code=seller.public_location.get("state_code", ""),
+            city=seller.public_location.get("city", ""),
+            district=seller.public_location.get("district") or None,
         ),
     )
 

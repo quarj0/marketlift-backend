@@ -21,6 +21,9 @@ class SellerProfile(UUIDTimeStampedModel):
         default=SellerType.INDIVIDUAL,
     )
     display_name = models.CharField(max_length=160, blank=True)
+    public_phone = models.CharField(max_length=32, blank=True)
+    public_location = models.JSONField(default=dict, blank=True)
+    bio = models.CharField(max_length=240, blank=True)
     store_address = models.CharField(max_length=255, blank=True)
     opens_at = models.TimeField(null=True, blank=True)
     closes_at = models.TimeField(null=True, blank=True)
@@ -44,7 +47,7 @@ class SellerProfile(UUIDTimeStampedModel):
         ordering = ("-activated_at",)
 
     def __str__(self) -> str:
-        return self.display_name or self.user.full_name or self.user.email
+        return self.display_name or "Seller"
 
     @property
     def verified(self) -> bool:
