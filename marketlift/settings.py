@@ -523,6 +523,11 @@ PAYSTACK_CALLBACK_URL = os.getenv("PAYSTACK_CALLBACK_URL", "").strip()
 
 
 # Production/security controls.
+GOOGLE_OAUTH_CLIENT_ID = env_text("GOOGLE_OAUTH_CLIENT_ID")
+GOOGLE_OAUTH_CLIENT_SECRET = env_text("GOOGLE_OAUTH_CLIENT_SECRET")
+# Explicit callback prevents a request Host header selecting the OAuth redirect.
+GOOGLE_OAUTH_REDIRECT_URI = env_text("GOOGLE_OAUTH_REDIRECT_URI")
+
 MARKETLIFT_ADMIN_SESSION_ORIGINS = env_list(
     "MARKETLIFT_ADMIN_SESSION_ORIGINS", MARKETLIFT_ADMIN_FRONTEND_URL
 )

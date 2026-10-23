@@ -74,6 +74,7 @@ The seed is idempotent and mirrors the current frontend category/plan/promotion 
 - [State transitions](docs/STATE_TRANSITIONS.md)
 - [Security](docs/SECURITY.md)
 - [Transactional email](docs/EMAIL.md)
+- [Google sign-up and login](docs/GOOGLE_AUTH.md)
 - [Operations](docs/OPERATIONS.md)
 - [Production release](docs/PRODUCTION.md)
 - [Didit Brazil verification and rollout](docs/DIDIT_VERIFICATION.md)

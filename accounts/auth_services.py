@@ -56,6 +56,8 @@ def create_email_verification(*, user, send=True):
 
 @transaction.atomic
 def verify_email_code(*, user, code):
+    if user.suspended_at or user.deactivated_at:
+        raise ValidationError("This account is unavailable. Contact support.")
     row = (
         EmailVerificationChallenge.objects.select_for_update()
         .filter(user=user, consumed_at__isnull=True)
