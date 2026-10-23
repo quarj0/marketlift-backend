@@ -9,6 +9,7 @@ from decimal import Decimal
 
 import stripe
 from django.conf import settings
+from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.http import JsonResponse
 from django.views.decorators.csrf import csrf_exempt
@@ -63,6 +64,8 @@ def stripe_billing_webhook(request):
         # Stripe should retry temporary API failures; never acknowledge a
         # paid event that could not be independently verified with Stripe.
         return JsonResponse({"detail": "Stripe billing verification unavailable."}, status=503)
+    except ValidationError:
+        return JsonResponse({"detail": "Stripe billing payment data mismatch."}, status=409)
 
 
 def _handle_session(data):
