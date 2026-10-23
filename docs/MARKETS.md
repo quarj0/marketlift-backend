@@ -8,7 +8,7 @@ Supported built-in profiles:
 
 | Code | Country | Locale | Currency | Default service-payment provider | Identity label |
 | --- | --- | --- | --- | --- | --- |
-| BR | Brazil | pt-BR | BRL | Mercado Pago | CPF |
+| BR | Brazil | pt-BR | BRL | Mercado Pago (bootstrap default; Stripe card seller billing can be selected by admin once configured) | CPF |
 | GH | Ghana | en-GH | GHS | Paystack | Ghana Card |
 | NG | Nigeria | en-NG | NGN | Paystack | NIN |
 | KE | Kenya | en-KE | KES | Paystack | National ID |
@@ -64,7 +64,7 @@ MERCADO_PAGO_ACCESS_TOKEN=...
 MERCADO_PAGO_WEBHOOK_SECRET=...
 ```
 
-Buyer-to-seller transactions remain outside Marketlift. Payment adapters only charge sellers for Marketlift plans/promotions.
+The seller-service payment adapters charge sellers for Marketlift plans/promotions.\nBuyer-to-seller transactions are a **separate**, independently gated Stripe Connect\nflow with distinct webhook destinations and seller payout checks.
 
 ## Identity verification
 
