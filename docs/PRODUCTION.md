@@ -50,6 +50,33 @@ Payments and identity verification are no longer controlled by frontend build fl
 
 ## Backend release commands
 
+The Docker and Railpack web defaults run `sh scripts/start_web.sh`. This applies
+all committed migrations against the runtime database before starting Daphne;
+PostgreSQL advisory locking serializes concurrent web replicas. Migration failure
+stops startup. Keep a migration-compatible PostgreSQL connection (session pooling
+or direct connection) for this step; transaction-pooled URLs cannot hold a session
+advisory lock reliably. Workers/beat keep their separate commands and should roll
+out after the web release is ready.
+
+In Coolify, clear an old custom Start Command to use the image default, or set it
+to `sh scripts/start_web.sh`. A custom command that launches Daphne directly
+bypasses migration startup. `/api/v1/ready/` now returns HTTP 503 with
+`checks.migrations=pending` until all committed migrations are applied.
+
+To repair an already-running **dev** deployment reporting
+`sellers_sellerprofile.payment_verified_at does not exist`, run in that backend's
+Coolify terminal (using its existing dev environment/database settings):
+
+```bash
+python manage.py migrate_release
+python manage.py migrate --check
+```
+
+This applies all outstanding migrations, including `sellers.0007`,
+`verifications.0003` and `accounts.0007` for seller verification and Google login.
+Restart/redeploy the dev backend, then retry email verification and a listings
+query. Do not use fake migrations or manually add just the reported column.
+
 Run against the production deployment before routing traffic:
 
 ```bash

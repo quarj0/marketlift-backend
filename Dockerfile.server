@@ -89,4 +89,4 @@ HEALTHCHECK \
     --retries=4 \
     CMD python -c "import socket; s = socket.create_connection(('127.0.0.1', 8000), 2); s.close()"
 
-CMD ["daphne", "-b", "0.0.0.0", "-p", "8000", "marketlift.asgi:application"]
+CMD ["sh", "scripts/start_web.sh"]
