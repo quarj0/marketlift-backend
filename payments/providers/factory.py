@@ -8,6 +8,7 @@ from .base import PaymentProviderError
 from .mercado_pago import MercadoPagoProvider
 from .mock import MockPaymentProvider
 from .paystack import PaystackProvider
+from .stripe_billing import StripeBillingProvider
 
 
 def _configured_name(
@@ -36,6 +37,8 @@ def get_payment_provider(*, name: str | None = None, country_code: str | None = 
         return MercadoPagoProvider()
     if provider == "paystack":
         return PaystackProvider()
+    if provider == "stripe":
+        return StripeBillingProvider()
     if provider in {"", "disabled", "none"}:
         raise PaymentProviderError("Payment provider is disabled.")
     raise PaymentProviderError(f"Unknown payment provider: {provider}")
