@@ -144,11 +144,11 @@ class StripeBillingWebhookTests(TestCase):
         )
         # The provider confirmation cannot override a local price mismatch.
         # Exceptions become a non-success HTTP response and no entitlement.
-        with self.assertRaises(Exception):
-            self.client.post(
-                self.URL, data="{}", content_type="application/json",
-                HTTP_STRIPE_SIGNATURE="fixture"
-            )
+        response = self.client.post(
+            self.URL, data="{}", content_type="application/json",
+            HTTP_STRIPE_SIGNATURE="fixture",
+        )
+        self.assertEqual(response.status_code, 409)
         self.assertFalse(SellerSubscription.objects.filter(seller=self.seller).exists())
 
     @patch("payments.stripe_billing_webhook.stripe.Webhook.construct_event")
