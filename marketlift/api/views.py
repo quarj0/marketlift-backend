@@ -79,10 +79,16 @@ def market_profile(request):
         ),
         public_profile(active),
     )
+    from notifications.web_push import web_push_public_key, WebPushError
+    try:
+        push_ready = bool(web_push_public_key())
+    except WebPushError:
+        push_ready = False
     config = PlatformConfiguration.load()
     return Response(
         {
             "active": active_payload,
+            "webPush": {"enabled": push_ready},
             "enabledMarkets": enabled_payloads,
             "listingMedia": {
                 "minListingImages": config.min_listing_images,

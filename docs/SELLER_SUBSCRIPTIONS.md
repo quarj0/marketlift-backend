@@ -67,3 +67,18 @@ subscription management fields and mutations. Verify in Stripe test mode with
 an initial card purchase, a renewal (Stripe test clock), a failed renewal and
 recovery, a plan/interval change with proration, cancellation and resume. No live
 subscription or production deployment is created by local regression tests.
+
+### Existing staging database repair
+
+`platform_settings.0007_staging_brazil_billing_catalog` repairs the earlier dev
+rollout where Brazil was explicitly disabled and the catalog was seeded after
+market-price tables were created. It runs only in `staging`, with payments already
+enabled and Stripe test credentials plus a webhook secret present. It selects
+Stripe/card for Brazil and fills absent BRL plan/promotion rows from the existing
+Brazil catalog. Custom and inactive price rows, global flags, other countries,
+production and live-key environments are not overwritten.
+
+If GitHub reports a failed account payment or Actions spending-limit issue before
+a runner starts, CI cannot queue Coolify. Resolve GitHub account billing or deploy
+the locally verified `dev` commit from the separate Coolify development app. The
+new release must run migrations before these database repairs become visible.
