@@ -181,18 +181,18 @@ def billing_portal(*, seller, plan_id=None, billing_cycle=None):
 
 @transaction.atomic
 def process_billing_event(*, event_id, event_type, data, raw):
-    billing_checkout = event_type.startswith("checkout.session.") and bool((data.get("metadata") or {}).get("marketlift_billing_payment_id"))
-    if not billing_checkout and not event_type.startswith(("invoice.", "customer.subscription.")):
+    billing_payment_event = event_type.startswith(("checkout.session.", "payment_intent.")) and bool((data.get("metadata") or {}).get("marketlift_billing_payment_id"))
+    if not billing_payment_event and not event_type.startswith(("invoice.", "customer.subscription.")):
         return False
     event, _ = ProviderWebhookEvent.objects.get_or_create(provider="stripe_billing", provider_event_id=event_id, defaults={"event_type": event_type, "payload_hash": hashlib.sha256(raw).hexdigest()})
     event = ProviderWebhookEvent.objects.select_for_update().get(pk=event.pk)
     if event.processed_at:
         return True
-    if billing_checkout:
+    if billing_payment_event:
         from payments.services import refresh_payment
         payment = Payment.objects.filter(pk=(data.get("metadata") or {}).get("marketlift_billing_payment_id"), provider="stripe").first()
         if payment:
-            if not payment.provider_order_id and data.get("id"):
+            if event_type.startswith("checkout.session.") and not payment.provider_order_id and data.get("id"):
                 payment.provider_order_id = data["id"]
                 payment.save(update_fields=("provider_order_id", "updated_at"))
             refresh_payment(payment=payment)

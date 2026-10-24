@@ -82,3 +82,28 @@ If GitHub reports a failed account payment or Actions spending-limit issue befor
 a runner starts, CI cannot queue Coolify. Resolve GitHub account billing or deploy
 the locally verified `dev` commit from the separate Coolify development app. The
 new release must run migrations before these database repairs become visible.
+
+### Promotion checkout recovery and visibility
+
+Promotions use one-time Stripe Checkout payments. Both signed
+`checkout.session.*` and `payment_intent.*` events carrying the platform billing
+payment metadata reconcile the original Checkout session. Redirects alone never
+mark a payment paid: its provider status, currency and amount are validated, and
+repeated events create only one activation.
+
+The seller listing return page refreshes the `promotionPayment` from Stripe.
+Opening payment history also checks up to ten pending Stripe checkouts that
+already have a provider session; individual rows offer a manual refresh. Existing
+paid purchases stuck pending can therefore recover without purchasing again.
+The scheduled reconciliation task skips individual provider failures so one stale
+checkout cannot block unrelated purchases.
+
+Featured, Top of Search, Urgent and Homepage Featured badges are returned from
+active server-side promotions. Expired, cancelled and future activations have no
+effect. Homepage Featured listings are prioritized in the market's homepage feed;
+regular Featured listings remain eligible. Search boosts apply to Featured and
+Top of Search under relevance ordering, preserving explicit user-selected sorts.
+
+Deploy backend and marketplace `dev` changes. Older listing APIs remain readable
+during the rollout; Top of Search and Homepage Featured GraphQL badges become
+available once the backend is deployed. No new database migration is required.

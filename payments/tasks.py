@@ -1,5 +1,6 @@
 from celery import shared_task
 from django.conf import settings
+from django.core.exceptions import ValidationError
 
 from payments.models import Payment
 from payments.providers import get_payment_provider
@@ -60,17 +61,22 @@ def sync_paystack_transaction(self, reference: str):
 def reconcile_pending_payments(self):
     # Continue verifying existing purchases even when new paid tools are paused.
     checked = 0
+    failed = 0
     pending = (
         Payment.objects.filter(status=Payment.Status.PENDING)
         .exclude(provider_order_id="")
         .exclude(provider__in=("", "mock"))[:100]
     )
     for payment in pending:
-        provider = get_payment_provider(name=payment.provider)
-        result = provider.get_order(payment.provider_order_id)
-        sync_payment_from_provider(payment=payment, result=result)
-        checked += 1
-    return {"checked": checked}
+        try:
+            provider = get_payment_provider(name=payment.provider)
+            result = provider.get_order(payment.provider_order_id)
+            sync_payment_from_provider(payment=payment, result=result)
+            checked += 1
+        except (PaymentProviderError, ValidationError):
+            # A stale checkout must not prevent other sellers receiving paid services.
+            failed += 1
+    return {"checked": checked, "failed": failed}
 
 
 @shared_task
