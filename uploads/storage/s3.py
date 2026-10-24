@@ -31,7 +31,7 @@ class S3CompatibleStorageBackend(StorageBackend):
     portable across Cloudflare R2 and other SigV4-compatible object stores.
     """
 
-    supports_proxy_upload = False
+    supports_proxy_upload = True
     service = "s3"
 
     def __init__(self, alias: str = "default"):
