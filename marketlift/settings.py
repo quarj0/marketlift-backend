@@ -494,6 +494,9 @@ MARKETLIFT_COMMERCE_ENABLED = env_bool("MARKETLIFT_COMMERCE_ENABLED", False)
 MARKETLIFT_COMMERCE_PROVIDER = os.getenv("MARKETLIFT_COMMERCE_PROVIDER", "stripe").strip().lower()
 STRIPE_SECRET_KEY = os.getenv("STRIPE_SECRET_KEY", "").strip()
 STRIPE_WEBHOOK_SECRET = os.getenv("STRIPE_WEBHOOK_SECRET", "").strip()
+# A separate Stripe snapshot-event destination for one-time seller plan and
+# promotion Checkout Sessions; never reuse the buyer commerce webhook secret.
+STRIPE_BILLING_WEBHOOK_SECRET = os.getenv("STRIPE_BILLING_WEBHOOK_SECRET", "").strip()
 STRIPE_CONNECT_WEBHOOK_SECRET = os.getenv(
     "STRIPE_CONNECT_WEBHOOK_SECRET", ""
 ).strip()

@@ -64,6 +64,16 @@ def payment_provider_readiness(market: Market) -> tuple[bool, str]:
         if not getattr(settings, "PAYSTACK_CALLBACK_URL", ""):
             return False, "Paystack callback URL is not configured."
         return True, "Paystack credentials and callback URL are configured."
+    if provider == "stripe":
+        if market.code != "BR" or market.currency != "BRL":
+            return False, "Stripe seller billing supports Brazil (BRL) only."
+        if not getattr(settings, "STRIPE_SECRET_KEY", ""):
+            return False, "Stripe secret key is not configured."
+        if not getattr(settings, "STRIPE_BILLING_WEBHOOK_SECRET", ""):
+            return False, "Stripe seller billing webhook secret is not configured."
+        if sorted(market.payment_methods or []) != ["card"]:
+            return False, "Stripe seller billing currently supports card only."
+        return True, "Stripe BRL seller billing credentials and webhook are configured."
     if provider == "mercado_pago":
         missing = []
         if not getattr(settings, "MERCADO_PAGO_ACCESS_TOKEN", ""):

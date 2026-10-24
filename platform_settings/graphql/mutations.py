@@ -150,6 +150,7 @@ class PlatformSettingsMutation:
                 "disabled",
                 "mock",
                 base_profile.default_payment_provider,
+                *(("stripe",) if market.code == "BR" else ()),
             }
             if provider not in allowed_providers:
                 raise validation_error(
