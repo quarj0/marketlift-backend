@@ -161,3 +161,65 @@ class PostingCatalogTests(TestCase):
         self.assertEqual(listing.category_name_snapshot, "Home")
         self.assertTrue(legacy.active)
         self.assertEqual(legacy.parent.slug, "home-furniture-appliances")
+
+
+class PostingCatalogBulkInstallTests(TestCase):
+    def test_fresh_install_has_a_bounded_remote_database_round_trip_count(self):
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        output = StringIO()
+        with CaptureQueriesContext(connection) as queries:
+            call_command("install_posting_catalog", stdout=output)
+        self.assertLess(
+            len(queries), 60, f"Installer used {len(queries)} database round trips"
+        )
+        self.assertEqual(Category.objects.filter(active=True).count(), 146)
+        self.assertTrue(PostingCatalogRelease.objects.filter(version=5).exists())
+        self.assertIn("using bulk database writes", output.getvalue())
+        self.assertIn("Installed posting catalog", output.getvalue())
+
+    def test_failed_bulk_write_rolls_back_marker_and_data_so_startup_can_retry(self):
+        from unittest.mock import patch
+
+        with patch(
+            "categories.management.commands.install_posting_catalog.CategoryFieldOption.objects.bulk_create",
+            side_effect=RuntimeError("storage test failure"),
+        ):
+            with self.assertRaises(RuntimeError):
+                call_command("install_posting_catalog", stdout=StringIO())
+        self.assertFalse(PostingCatalogRelease.objects.exists())
+        self.assertFalse(Category.objects.exists())
+        call_command("install_posting_catalog", stdout=StringIO())
+        self.assertTrue(PostingCatalogRelease.objects.filter(version=5).exists())
+
+    def test_existing_catalog_is_batched_and_preserves_ids_and_dynamic_fields(self):
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+        from categories.models import CategoryFieldOption
+
+        call_command("install_posting_catalog", stdout=StringIO())
+        before = dict(
+            CategoryFieldOption.objects.filter(
+                field__category__slug="flash-drives", field__key="capacity_gb"
+            ).values_list("value", "pk")
+        )
+        make = CategoryField.objects.get(category__slug="cars", key="make")
+        self.assertTrue(make.lazy_options)
+        make.label = "Curated manufacturer catalog"
+        make.save()
+        PostingCatalogRelease.objects.all().delete()
+        with CaptureQueriesContext(connection) as queries:
+            call_command("install_posting_catalog", stdout=StringIO())
+        self.assertLess(
+            len(queries), 60, f"Upgrade used {len(queries)} database round trips"
+        )
+        after = dict(
+            CategoryFieldOption.objects.filter(
+                field__category__slug="flash-drives", field__key="capacity_gb"
+            ).values_list("value", "pk")
+        )
+        self.assertEqual(before, after)
+        make.refresh_from_db()
+        self.assertEqual(make.label, "Curated manufacturer catalog")
+        self.assertTrue(make.lazy_options)

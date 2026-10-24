@@ -63,3 +63,17 @@ They require the seller to click; no category is changed automatically. Search
 matches full category paths and bilingual item aliases.
 
 The catalog does not change storage providers or credential configuration.
+
+## Startup timing and health checks
+
+Initial installation preloads existing categories, fields and options and writes
+changes in bulk. Progress is logged before each stage so a slow database or a
+failed release can be distinguished from the web server startup. Both fresh and
+existing catalog installs have a regression budget of fewer than 60 database
+requests, including the 3,604 bundled options. Installation remains atomic; a
+failure rolls back the release marker and all catalog changes for a safe retry.
+
+The Docker health check allows a 90-second startup grace period and six retries.
+It checks the same `PORT` as the web process (default 8000). Migrations and catalog
+installation still finish before Daphne starts accepting traffic. Keep the
+health check enabled; a startup failure still prevents an unhealthy rollout.

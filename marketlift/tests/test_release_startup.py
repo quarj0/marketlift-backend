@@ -55,6 +55,26 @@ class StartupContractTests(SimpleTestCase):
             ],
         )
 
+    def test_docker_healthcheck_uses_the_same_configured_port_as_the_web_server(self):
+        import socket
+        import sys
+
+        lines = (settings.BASE_DIR / "Dockerfile.server").read_text().splitlines()
+        command = next(
+            line.strip() for line in lines if line.strip().startswith('CMD python -c "')
+        )
+        code = command.removeprefix('CMD python -c "').removesuffix('"')
+        with socket.socket() as listener:
+            listener.bind(("127.0.0.1", 0))
+            listener.listen(1)
+            result = subprocess.run(
+                [sys.executable, "-c", code],
+                env={**os.environ, "PORT": str(listener.getsockname()[1])},
+                capture_output=True,
+                timeout=10,
+            )
+        self.assertEqual(result.returncode, 0, result.stderr.decode())
+
     def test_migration_failure_prevents_web_from_serving(self):
         status, events = self.run_startup(42)
         self.assertEqual(status, 42)

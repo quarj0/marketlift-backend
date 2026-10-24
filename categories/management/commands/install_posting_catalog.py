@@ -1,11 +1,13 @@
 """Install the versioned posting catalog once, under the release migration lock."""
 
 import json
+import time
 from decimal import Decimal
 from pathlib import Path
 
 from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
+from django.utils import timezone
 
 from categories.models import (
     Category,
@@ -23,24 +25,24 @@ class Command(BaseCommand):
 
     @transaction.atomic
     def handle(self, *args, **options):
-        data = json.loads(
-            (
-                Path(__file__).resolve().parents[2] / "data" / "posting_catalog_v5.json"
-            ).read_text()
-        )
+        directory = Path(__file__).resolve().parents[2] / "data"
+        data = json.loads((directory / "posting_catalog_v5.json").read_text())
         if PostingCatalogRelease.objects.filter(version=data["version"]).exists():
             self.stdout.write(
                 "Posting catalog v5 is already installed; admin changes preserved."
             )
             return
-        # Serialize manual invocations as well as web release startup.
-        release, created = PostingCatalogRelease.objects.get_or_create(
+        # The unique release row serializes manual invocations as well as web
+        # startup. It commits only after the whole catalog has been installed.
+        _, created = PostingCatalogRelease.objects.get_or_create(
             version=data["version"]
         )
         if not created:
             return
+        started = time.monotonic()
+        self.stdout.write("Installing posting catalog v5 using bulk database writes...")
+        now = timezone.now()
         legacy_keys = {}
-        directory = Path(__file__).resolve().parents[2] / "data"
         for filename, group in [
             ("taxonomy_v2.json", "categories"),
             ("category_config.json", None),
@@ -54,8 +56,15 @@ class Command(BaseCommand):
             "category_fields"
         ].items():
             legacy_keys.setdefault(slug, set()).update(f["key"] for f in specs)
+
+        # Preload each model once. Per-option update_or_create causes thousands
+        # of network round trips to a remote database and delays web startup.
+        existing_categories = {row.slug: row for row in Category.objects.all()}
         categories = {}
+        new_categories = []
+        updated_categories = []
         pending = list(data["categories"])
+        category_columns = []
         while pending:
             progressed = False
             for spec in list(pending):
@@ -65,7 +74,7 @@ class Command(BaseCommand):
                 condition = spec.get("conditions", ["Brand New", "Used"])
                 values = dict(
                     name=spec["name"],
-                    parent=categories.get(parent_slug),
+                    parent_id=categories[parent_slug].pk if parent_slug else None,
                     icon=spec.get("icon", "Tag"),
                     active=True,
                     sort_order=spec.get("sort", 0),
@@ -76,13 +85,17 @@ class Command(BaseCommand):
                     condition_required=bool(condition),
                     condition_options=condition,
                 )
-                category, _ = Category.objects.get_or_create(
-                    slug=spec["slug"], defaults=values
-                )
-                for key, value in values.items():
-                    setattr(category, key, value)
+                category = existing_categories.get(spec["slug"])
+                if category is None:
+                    category = Category(slug=spec["slug"], **values)
+                    new_categories.append(category)
+                else:
+                    for key, value in values.items():
+                        setattr(category, key, value)
+                    updated_categories.append(category)
                 category.schema_version += 1
-                category.save()
+                category.updated_at = now
+                category_columns = list(values) + ["schema_version", "updated_at"]
                 categories[category.slug] = category
                 pending.remove(spec)
                 progressed = True
@@ -90,8 +103,14 @@ class Command(BaseCommand):
                 raise CommandError(
                     "Posting catalog contains missing or circular parents."
                 )
-        # Keep historical listings, attributes and images intact. Superseded root
-        # rows remain in the database but no longer clutter category discovery.
+        Category.objects.bulk_create(new_categories, batch_size=500)
+        Category.objects.bulk_update(
+            updated_categories, category_columns, batch_size=500
+        )
+        self.stdout.write(f"Posting catalog: {len(categories)} categories prepared.")
+
+        # Preserve historical listings and their snapshots. Used legacy roots
+        # remain usable under the corresponding section; unused roots disappear.
         legacy_parents = {
             "home": "home-furniture-appliances",
             "business": "business-industry",
@@ -99,30 +118,60 @@ class Command(BaseCommand):
             "properties": "property",
             "agriculture": "food-agriculture-farming",
         }
-        for category in Category.objects.filter(slug__in=legacy_parents):
-            if category.listings.exists():
-                # A used legacy category remains usable for editing historical
-                # ads. Move it into the right section without moving listings
-                # or changing their category/attribute snapshots.
-                category.parent = categories[legacy_parents[category.slug]]
-                category.minimum_images = category.parent.minimum_images
+        used_legacy_ids = set(
+            Category.objects.filter(slug__in=legacy_parents, listings__isnull=False)
+            .values_list("pk", flat=True)
+            .distinct()
+        )
+        legacy_updates = []
+        for slug, parent_slug in legacy_parents.items():
+            category = existing_categories.get(slug)
+            if category is None:
+                continue
+            if category.pk in used_legacy_ids:
+                parent = categories[parent_slug]
+                category.parent_id = parent.pk
+                category.minimum_images = parent.minimum_images
                 category.search_keywords = [category.name]
-                category.save(
-                    update_fields=["parent", "minimum_images", "search_keywords"]
-                )
             else:
                 category.active = False
-                category.save(update_fields=["active"])
+            category.updated_at = now
+            legacy_updates.append(category)
+        Category.objects.bulk_update(
+            legacy_updates,
+            ["parent", "minimum_images", "search_keywords", "active", "updated_at"],
+            batch_size=500,
+        )
+
+        category_ids = [category.pk for category in categories.values()]
+        existing_fields = {
+            (row.category_id, row.key): row
+            for row in CategoryField.objects.filter(category_id__in=category_ids)
+        }
+        desired_keys = {
+            categories[spec["slug"]].pk: {
+                field["key"] for field in spec.get("fields", [])
+            }
+            for spec in data["categories"]
+        }
+        categories_by_id = {row.pk: row for row in categories.values()}
+        field_updates = {}
+        for (category_id, key), field in existing_fields.items():
+            if (
+                key in legacy_keys.get(categories_by_id[category_id].slug, set())
+                and key not in desired_keys[category_id]
+            ):
+                field.active = False
+                field.updated_at = now
+                field_updates[field.pk] = field
+
+        new_fields = []
+        all_fields = {}
+        option_specs = []
+        field_columns = []
         for spec in data["categories"]:
             category = categories[spec["slug"]]
-            specs = spec.get("fields", [])
-            # Retire generic fields without deleting historical attribute FKs.
-            # Catalog-managed/dynamic catalogs on retained keys stay intact.
-            category.fields.filter(
-                key__in=legacy_keys.get(category.slug, set())
-            ).exclude(key__in=[f["key"] for f in specs]).update(active=False)
-            fields = {}
-            for index, item in enumerate(specs):
+            for index, item in enumerate(spec.get("fields", [])):
                 values = dict(
                     label=item["label"],
                     field_type=item["type"],
@@ -130,6 +179,7 @@ class Command(BaseCommand):
                     active=True,
                     filterable=item.get("filterable", True),
                     allow_custom_value=item.get("allow_custom", False),
+                    lazy_options=bool(item.get("lazy", False)),
                     placeholder=item.get("placeholder", ""),
                     help_text=item.get("help_text", ""),
                     unit=item.get("unit", ""),
@@ -138,35 +188,71 @@ class Command(BaseCommand):
                     max_value=Decimal(str(item["max"])) if "max" in item else None,
                     sort_order=index,
                 )
-                field, created = CategoryField.objects.get_or_create(
-                    category=category, key=item["key"], defaults=values
+                field = existing_fields.get((category.pk, item["key"]))
+                dynamic = field is not None and (
+                    field.lazy_options or field.depends_on_id is not None
                 )
-                dynamic = field.lazy_options or field.depends_on_id is not None
-                if not dynamic:
-                    for key, value in values.items():
-                        setattr(field, key, value)
+                if field is None:
+                    field = CategoryField(
+                        category_id=category.pk, key=item["key"], **values
+                    )
+                    new_fields.append(field)
                 else:
-                    field.active = True
-                field.save()
-                fields[field.key] = field
+                    if not dynamic:
+                        for key, value in values.items():
+                            setattr(field, key, value)
+                    else:
+                        field.active = True
+                    field_updates[field.pk] = field
+                field.updated_at = now
+                all_fields[(category.pk, field.key)] = field
+                field_columns = list(values) + ["depends_on", "updated_at"]
                 if not dynamic:
-                    for i, option in enumerate(item.get("options", [])):
-                        CategoryFieldOption.objects.update_or_create(
-                            field=field,
-                            value=str(option["value"]),
-                            defaults={
-                                "label": option["label"],
-                                "active": True,
-                                "sort_order": i,
-                            },
-                        )
-            for item in specs:
-                if item.get("depends_on") and not fields[item["key"]].depends_on_id:
-                    fields[item["key"]].depends_on = fields[item["depends_on"]]
-                    fields[item["key"]].save(update_fields=["depends_on"])
+                    option_specs.append((field, item.get("options", [])))
+            for item in spec.get("fields", []):
+                field = all_fields[(category.pk, item["key"])]
+                if item.get("depends_on") and not field.depends_on_id:
+                    field.depends_on_id = all_fields[
+                        (category.pk, item["depends_on"])
+                    ].pk
+        CategoryField.objects.bulk_create(new_fields, batch_size=500)
+        CategoryField.objects.bulk_update(
+            list(field_updates.values()), field_columns, batch_size=500
+        )
+        self.stdout.write(
+            f"Posting catalog: {len(all_fields)} field definitions prepared."
+        )
+
+        existing_options = {
+            (row.field_id, row.value): row
+            for row in CategoryFieldOption.objects.filter(
+                field_id__in=[field.pk for field, _ in option_specs]
+            )
+        }
+        new_options = []
+        updated_options = []
+        for field, options_for_field in option_specs:
+            for index, spec in enumerate(options_for_field):
+                value = str(spec["value"])
+                option = existing_options.get((field.pk, value))
+                if option is None:
+                    option = CategoryFieldOption(field_id=field.pk, value=value)
+                    new_options.append(option)
+                else:
+                    updated_options.append(option)
+                option.label = spec["label"]
+                option.active = True
+                option.sort_order = index
+                option.updated_at = now
+        CategoryFieldOption.objects.bulk_create(new_options, batch_size=1000)
+        CategoryFieldOption.objects.bulk_update(
+            updated_options,
+            ["label", "active", "sort_order", "updated_at"],
+            batch_size=1000,
+        )
         self.stdout.write(
             self.style.SUCCESS(
-                f"Installed posting catalog v5: {len(categories)} categories."
+                f"Installed posting catalog v5: {len(categories)} categories in {time.monotonic() - started:.1f}s."
             )
         )
         if options["dry_run"]:
