@@ -8,6 +8,7 @@ from strawberry.scalars import JSON
 class ListingCommerceType:
     mode: str
     checkout_enabled: bool
+    seller_checkout_enabled: bool
     inspection_allowed: bool
     stock_quantity: int
     fulfillment_methods: list[str]

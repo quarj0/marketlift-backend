@@ -58,6 +58,12 @@ def payment_provider_readiness(market: Market) -> tuple[bool, str]:
         return False, "Payment provider is disabled."
     if provider == "mock":
         return False, "Mock payments are test-only and cannot be used for production."
+    if provider == "stripe":
+        if not getattr(settings, "STRIPE_SECRET_KEY", "") or not getattr(settings, "STRIPE_WEBHOOK_SECRET", ""):
+            return False, "Stripe billing requires its secret key and payment webhook secret."
+        if set(market.payment_methods or []) != {"card"}:
+            return False, "Automatic Stripe plan renewal requires card as the enabled billing method."
+        return True, "Stripe subscription checkout and payment webhook are configured."
     if provider == "paystack":
         if not getattr(settings, "PAYSTACK_SECRET_KEY", ""):
             return False, "Paystack secret key is not configured."

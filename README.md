@@ -71,6 +71,7 @@ The seed is idempotent and mirrors the current frontend category/plan/promotion 
 - [Authentication](docs/AUTH.md)
 - [GraphQL design](docs/GRAPHQL.md)
 - [Uploads/media](docs/UPLOADS.md)
+- [Stripe seller subscriptions and billing](docs/SELLER_SUBSCRIPTIONS.md)
 - [State transitions](docs/STATE_TRANSITIONS.md)
 - [Security](docs/SECURITY.md)
 - [Transactional email](docs/EMAIL.md)

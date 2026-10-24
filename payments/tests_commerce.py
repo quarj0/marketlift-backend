@@ -157,6 +157,12 @@ class CommerceServiceTests(TestCase):
         state = listing_commerce_state(self.listing)
         self.assertFalse(state["checkout_enabled"])
         self.assertIn("category_classified_only", state["reasons"])
+        # Effective readiness must not overwrite the seller's saved preference.
+        self.assertTrue(state["seller_checkout_enabled"])
+        self.listing_config.checkout_enabled = False
+        self.listing_config.save(update_fields=("checkout_enabled",))
+        self.listing.refresh_from_db()
+        self.assertFalse(listing_commerce_state(self.listing)["seller_checkout_enabled"])
 
     def test_unpaid_order_cannot_be_confirmed_delivered(self):
         order = self.make_order(paid=False)

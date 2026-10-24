@@ -99,6 +99,7 @@ class Payment(UUIDTimeStampedModel):
         related_name="payments",
     )
 
+    auto_renew_consented_at = models.DateTimeField(null=True, blank=True)
     paid_at = models.DateTimeField(null=True, blank=True)
     failed_at = models.DateTimeField(null=True, blank=True)
     cancelled_at = models.DateTimeField(null=True, blank=True)

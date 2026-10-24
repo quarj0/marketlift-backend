@@ -31,3 +31,5 @@ class SellerSubscriptionType:
     current_period_end: datetime | None
     cancel_at_period_end: bool
     promotion_credits_remaining: int
+    auto_renew: bool
+    provider_status: str

@@ -19,6 +19,7 @@ def listing_commerce_to_type(state: dict) -> ListingCommerceType:
     return ListingCommerceType(
         mode=state["mode"],
         checkout_enabled=state["checkout_enabled"],
+        seller_checkout_enabled=state.get("seller_checkout_enabled", False),
         inspection_allowed=state["inspection_allowed"],
         stock_quantity=state["stock_quantity"],
         fulfillment_methods=state["fulfillment_methods"],

@@ -1,0 +1,69 @@
+# Stripe seller subscriptions
+
+Brazilian paid seller plans use Stripe-hosted card subscriptions with automatic
+monthly or yearly renewal. This is platform billing, separate from buyer checkout
+and Stripe Connect seller payouts. Neither seller payment identity verification
+nor a Connect recipient account is required to buy a platform plan.
+
+## Seller flow
+
+- Compare country-specific monthly/yearly prices and existing plan benefits.
+- Explicitly consent to recurring billing before opening Stripe Checkout. The
+  backend also requires consent and records its timestamp on the payment.
+- Stripe handles card details, authentication and future renewals. Marketlift
+  never receives raw card data.
+- Only paid provider invoices grant access. Stripe billing periods are the source
+  of truth; return URLs do not activate plans.
+- Existing subscribers change plan/interval, update cards and view invoices in
+  Stripe's billing portal. Plan changes use Stripe's proration preview and invoice
+  confirmation flow. The application does not create a second subscription.
+- Cancellation takes effect at period end. Sellers retain paid benefits until the
+  paid period ends and can undo scheduled cancellation before then.
+- Failed renewal does not grant a new period. Previously paid access continues
+  only through its existing deadline, then Free limits apply. Card/invoice recovery
+  is available through Stripe billing management.
+- Annual subscribers receive the advertised monthly promotion credits. Credits
+  reset each month, do not roll over, and cannot refresh twice in the same month.
+- Billing history records each paid invoice once and links to Stripe invoices.
+  An unfinished checkout can be resumed or expired before selecting another plan.
+
+Existing listings are not deleted when a subscription ends. New publications are
+checked against the effective plan's listing limit. Legacy prepaid subscriptions
+remain manageable and expire according to their existing paid periods.
+
+## Deployment
+
+Apply the committed payment/subscription/platform-settings migrations before
+starting the updated backend. The Brazil migration changes an existing Mercado
+Pago billing selection to Stripe/card; intentional disabled/mock settings are
+preserved. The global payment launch flag is not enabled by this migration.
+
+Configure `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`,
+`MARKETLIFT_FRONTEND_URL`, and `MARKETLIFT_PAYMENTS_ENABLED`. Brazilian billing
+must select Stripe/card in market settings, with positive monthly/yearly prices
+for every active paid plan. The admin market page now offers Stripe for Brazil.
+Readiness remains false when required credentials, methods or prices are missing.
+
+The existing snapshot destination `/api/v1/webhooks/stripe/` must receive:
+
+- `checkout.session.completed`, `checkout.session.async_payment_succeeded`,
+  `checkout.session.async_payment_failed`, `checkout.session.expired`
+- `invoice.paid`, `invoice.payment_failed`
+- `customer.subscription.created`, `customer.subscription.updated`,
+  `customer.subscription.deleted`
+
+This destination still handles marketplace payment/transfer events. Keep the
+existing separate thin Connect destination and its signing secret unchanged.
+Billing events use a separate idempotency namespace and reconcile current Stripe
+snapshots so late events cannot restore stale subscription state.
+
+Run the existing Celery beat/worker subscription maintenance task. It reconciles
+recurring subscriptions before expiring access, recovering missed webhooks.
+Stripe-hosted billing portal configuration and recurring prices are created by the
+backend; prices are specific to plan, currency, interval and configured amount.
+
+Deploy the backend before marketplace/admin clients because they request new
+subscription management fields and mutations. Verify in Stripe test mode with
+an initial card purchase, a renewal (Stripe test clock), a failed renewal and
+recovery, a plan/interval change with proration, cancellation and resume. No live
+subscription or production deployment is created by local regression tests.

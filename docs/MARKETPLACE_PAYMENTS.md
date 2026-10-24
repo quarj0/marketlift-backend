@@ -1,0 +1,61 @@
+# Marketplace checkout and seller payments
+
+Checkout eligibility is determined by the backend category policy. An explicit
+policy on the category wins; otherwise the closest explicit ancestor policy is
+used. When no administrator policy exists, electronics, computers, fashion and
+home/furniture/appliances categories (including descendants) allow optional
+checkout. Other categories retain the classified-only fallback. Vehicles,
+property, services and jobs therefore stay classified unless an administrator
+explicitly changes their policy.
+
+A classified ad connects buyers and sellers through chat to arrange the sale.
+It does not provide Marketlift checkout or purchase protection. The online sales
+page includes expandable information explaining this distinction.
+
+Category eligibility alone does not make a listing purchasable. The seller must
+complete the required identity checks, activate Stripe Connect, enable checkout,
+set a positive price and stock, and select an allowed fulfillment method. The
+`sellerCheckoutEnabled` API field records the seller's saved choice independently
+of the effective `checkoutEnabled` readiness result.
+
+Brazil seller setup exposes both existing Didit stages: CPF/name/date-of-birth
+verification for the seller badge, then document/liveness verification for
+payment eligibility. Each stage requires explicit consent. Pending hosted
+checks can be resumed and their results refreshed. Stripe Connect setup is a
+separate requirement, linked from the verification and payments screens.
+
+Buyers can resume a pending Stripe-hosted checkout from My orders. The orders
+screen refreshes while payment is pending. Only HTTPS checkout.stripe.com URLs
+are offered. Payment approval continues to depend on authenticated provider
+webhooks, never a browser redirect.
+
+Existing backend flows cover protected settlement after delivery, disputes,
+refunds and delayed transfers to connected seller accounts. The frontend now
+explains refunded orders and distinguishes identity verification from Stripe
+activation.
+
+## Release verification
+
+Deploy the backend before the frontend because the frontend requests the new
+`sellerCheckoutEnabled` GraphQL field. This change requires no database migration.
+Explicit existing category policies remain authoritative; an intentional disabled
+policy must be reviewed separately in the admin console.
+
+Before declaring live checkout ready, verify the existing commerce launch flag,
+Stripe secret and both webhook secrets, Didit details/payment configuration,
+worker schedules for settlement release, and a provider test-mode purchase from
+checkout through delivery, refund and payout. No live provider transaction or
+production deployment is performed by the local regression tests.
+
+Regression commands:
+
+```sh
+python manage.py test payments commerce.tests_flags commerce.tests_category_policy verifications --noinput
+```
+
+Frontend checks run in the marketplace repository:
+
+```sh
+pnpm typecheck
+pnpm exec playwright test tests/payment-setup.spec.ts tests/commerce-checkout-gating.spec.ts tests/stripe-checkout-url.spec.ts
+```

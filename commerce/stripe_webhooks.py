@@ -387,7 +387,16 @@ def stripe_webhook(request: HttpRequest):
     except (ValueError, stripe.SignatureVerificationError):
         return JsonResponse({"detail": "Invalid Stripe signature or payload."}, status=400)
 
-    process_stripe_event(event.to_dict(), raw)
+    from subscriptions.stripe_billing import process_billing_event
+    from payments.providers.base import PaymentProviderError
+    from django.core.exceptions import ValidationError
+    payload = event.to_dict()
+    try:
+        handled = process_billing_event(event_id=payload["id"], event_type=payload["type"], data=(payload.get("data") or {}).get("object") or {}, raw=raw)
+    except (PaymentProviderError, ValidationError):
+        return JsonResponse({"detail": "Billing reconciliation temporarily unavailable."}, status=503)
+    if not handled:
+        process_stripe_event(payload, raw)
     return JsonResponse({"received": True})
 
 

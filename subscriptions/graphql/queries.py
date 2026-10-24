@@ -36,7 +36,17 @@ class SubscriptionQuery:
 
     @strawberry.field
     def my_subscription(self, info: strawberry.Info) -> SellerSubscriptionType | None:
-        item = get_active_subscription(require_seller(info))
+        seller = require_seller(info)
+        from subscriptions.stripe_billing import latest_stripe_subscription, sync_subscription
+        from payments.providers.base import PaymentProviderError
+        from marketlift.graphql.errors import validation_error
+        remote = latest_stripe_subscription(seller)
+        if remote:
+            try:
+                sync_subscription(remote.provider_subscription_id)
+            except (PaymentProviderError, ValidationError) as exc:
+                raise validation_error(ValidationError("Stripe subscription status could not be refreshed. Please try again."), code="BILLING_UNAVAILABLE") from exc
+        item = get_active_subscription(seller) or (latest_stripe_subscription(seller) if remote else None)
         return subscription_to_type(item) if item else None
 
     @strawberry.field

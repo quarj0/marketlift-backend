@@ -49,7 +49,11 @@ def money_to_cents(value: Decimal) -> int:
 
 def resolve_category_policy(category: Category | None) -> ResolvedCommercePolicy:
     current = category
+    goods_category = None
     while current is not None:
+        # Explicit administrator policies anywhere in the ancestry take priority.
+        if current.slug in {"electronics", "computers", "fashion", "home-furniture-appliances"}:
+            goods_category = goods_category or current
         try:
             row = current.commerce_policy
         except CategoryCommercePolicy.DoesNotExist:
@@ -65,6 +69,13 @@ def resolve_category_policy(category: Category | None) -> ResolvedCommercePolicy
                 source_category_id=str(current.id),
             )
         current = current.parent
+    if goods_category is not None:
+        return ResolvedCommercePolicy(
+            mode=CategoryCommercePolicy.Mode.OPTIONAL,
+            shipping_allowed=True,
+            local_delivery_allowed=True,
+            source_category_id=str(goods_category.id),
+        )
     return ResolvedCommercePolicy()
 
 
@@ -138,6 +149,7 @@ def listing_commerce_state(listing: Listing) -> dict:
     return {
         "mode": policy.mode,
         "checkout_enabled": not reasons,
+        "seller_checkout_enabled": bool(config and config.checkout_enabled),
         "inspection_allowed": policy.mode
         in {
             CategoryCommercePolicy.Mode.OPTIONAL,

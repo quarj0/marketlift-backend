@@ -108,6 +108,14 @@ class PaystackProviderTests(SimpleTestCase):
 
 
 class PaymentProviderRoutingTests(SimpleTestCase):
+    def setUp(self):
+        super().setUp()
+        # These tests exercise bootstrap settings, not cached admin market rows
+        # left behind by database tests in the full payment suite.
+        catalog = patch("marketlift.markets.service._db_market_rows", return_value=[])
+        catalog.start()
+        self.addCleanup(catalog.stop)
+
     @override_settings(
         MARKETLIFT_PAYMENT_PROVIDER="auto",
         MARKETLIFT_MARKET_CODE="GH",
@@ -123,6 +131,7 @@ class PaymentProviderRoutingTests(SimpleTestCase):
     @override_settings(
         MARKETLIFT_PAYMENT_PROVIDER="auto",
         MARKETLIFT_MARKET_CODE="BR",
+        STRIPE_SECRET_KEY="sk_test_stub",
         MARKETLIFT_MARKET=get_market_profile("BR"),
         MARKETLIFT_ENABLED_MARKETS=(get_market_profile("BR"), GH),
         MARKETLIFT_SUPPORTED_COUNTRY_CODES=("BR", "GH"),
@@ -130,5 +139,5 @@ class PaymentProviderRoutingTests(SimpleTestCase):
     def test_auto_provider_can_route_mixed_enabled_markets(self):
         from payments.providers.factory import get_payment_provider
 
-        self.assertEqual(get_payment_provider(country_code="BR").name, "mercado_pago")
+        self.assertEqual(get_payment_provider(country_code="BR").name, "stripe")
         self.assertEqual(get_payment_provider(country_code="GH").name, "paystack")

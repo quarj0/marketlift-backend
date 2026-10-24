@@ -6,6 +6,7 @@ from listings.models import Listing
 from marketlift.graphql.auth import request_from_info, require_seller
 from marketlift.graphql.errors import not_found_error, validation_error
 from payments.models import Payment
+from payments.providers.base import PaymentProviderError
 from payments.services import (
     create_promotion_payment,
     create_subscription_payment,
@@ -34,6 +35,7 @@ class PaymentMutation:
         billing_cycle: str,
         method: str,
         idempotency_key: str,
+        auto_renew_consent: bool = False,
         payer: PaymentPayerInput | None = None,
         card: CardPaymentInput | None = None,
     ) -> PaymentType:
@@ -47,14 +49,15 @@ class PaymentMutation:
                 seller=seller,
                 plan=plan,
                 billing_cycle=billing_cycle,
+                auto_renew_consent=auto_renew_consent,
                 method=method,
                 idempotency_key=idempotency_key,
                 payer=_dict(payer),
                 card=_dict(card),
                 request=request_from_info(info),
             )
-        except ValidationError as exc:
-            raise validation_error(exc, code="PAYMENT_VALIDATION_ERROR") from exc
+        except (ValidationError, PaymentProviderError) as exc:
+            raise validation_error(exc if isinstance(exc, ValidationError) else ValidationError(str(exc)), code="PAYMENT_VALIDATION_ERROR") from exc
         return payment_to_type(p)
 
     @strawberry.mutation
@@ -87,9 +90,31 @@ class PaymentMutation:
                 card=_dict(card),
                 request=request_from_info(info),
             )
-        except ValidationError as exc:
-            raise validation_error(exc, code="PAYMENT_VALIDATION_ERROR") from exc
+        except (ValidationError, PaymentProviderError) as exc:
+            raise validation_error(exc if isinstance(exc, ValidationError) else ValidationError(str(exc)), code="PAYMENT_VALIDATION_ERROR") from exc
         return payment_to_type(p)
+
+    @strawberry.mutation
+    def cancel_pending_plan_payment(self, info: strawberry.Info, id: strawberry.ID) -> PaymentType:
+        seller = require_seller(info)
+        try:
+            payment = Payment.objects.get(pk=str(id), seller=seller, purpose="subscription", provider="stripe")
+        except (Payment.DoesNotExist, ValueError) as exc:
+            raise not_found_error("Payment", code="PAYMENT_NOT_FOUND") from exc
+        if payment.status != Payment.Status.PENDING:
+            return payment_to_type(payment)
+        from payments.providers.stripe import StripeBillingProvider
+        try:
+            provider = StripeBillingProvider()
+            if not payment.provider_order_id:
+                payment = refresh_payment(payment=payment, request=request_from_info(info))
+            session = provider.call(provider.client.v1.checkout.sessions.retrieve, payment.provider_order_id)
+            if session.get("status") == "open":
+                provider.call(provider.client.v1.checkout.sessions.expire, payment.provider_order_id)
+            payment = refresh_payment(payment=payment, request=request_from_info(info))
+        except (ValidationError, PaymentProviderError) as exc:
+            raise validation_error(exc if isinstance(exc, ValidationError) else ValidationError(str(exc)), code="PAYMENT_VALIDATION_ERROR") from exc
+        return payment_to_type(payment)
 
     @strawberry.mutation
     def refresh_payment(self, info: strawberry.Info, id: strawberry.ID) -> PaymentType:
@@ -102,6 +127,6 @@ class PaymentMutation:
             raise not_found_error("Payment", code="PAYMENT_NOT_FOUND") from exc
         try:
             p = refresh_payment(payment=p, request=request_from_info(info))
-        except ValidationError as exc:
-            raise validation_error(exc, code="PAYMENT_VALIDATION_ERROR") from exc
+        except (ValidationError, PaymentProviderError) as exc:
+            raise validation_error(exc if isinstance(exc, ValidationError) else ValidationError(str(exc)), code="PAYMENT_VALIDATION_ERROR") from exc
         return payment_to_type(p)

@@ -58,8 +58,7 @@ def sync_paystack_transaction(self, reference: str):
     retry_kwargs={"max_retries": 3},
 )
 def reconcile_pending_payments(self):
-    if not getattr(settings, "MARKETLIFT_PAYMENTS_ENABLED", False):
-        return {"checked": 0, "reason": "payments_disabled"}
+    # Continue verifying existing purchases even when new paid tools are paused.
     checked = 0
     pending = (
         Payment.objects.filter(status=Payment.Status.PENDING)
