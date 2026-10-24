@@ -92,3 +92,28 @@ category slugs. Online checkout is disabled so the seller must review fulfillmen
 and checkout against the new category policy. Ordinary edits within the same
 category preserve the existing checkout preference. Category corrections do not
 allow rejected or removed listings to bypass the existing editing restrictions.
+
+## Real listing editor persistence check
+
+The opt-in `listings.tests_edit_browser` test runs a Django HTTP server on port
+8123 against a temporary PostGIS test database and local temporary upload storage.
+It launches Playwright from the sibling marketplace checkout and never mocks API
+responses. It needs Node/Playwright, Chromium, Pillow and ffmpeg installed.
+
+Start the frontend separately with `NEXT_PUBLIC_MARKETLIFT_API_URL=http://127.0.0.1:8123`
+and `NEXT_PUBLIC_SITE_URL=http://127.0.0.1:3101`, using either Next dev or a production
+build followed by Next start on port 3101. Then, from the backend:
+
+```sh
+MARKETLIFT_RUN_BROWSER_TESTS=1 python manage.py test listings.tests_edit_browser --noinput
+```
+
+Set `MARKETLIFT_FRONTEND_DIR` if the marketplace isn't a sibling `marketlift`
+checkout. Use `MARKETLIFT_EDIT_DEVICE=desktop` for desktop; the default emulates
+Pixel 7. Optional failure screenshots/progress go to `/tmp/marketlift-edit-artifacts`
+or `MARKETLIFT_EDIT_TEST_ARTIFACTS`.
+
+The matrix saves/reloads general fields, condition choices, location, media,
+category and the versioned flash-drive schema, then combines the edits and makes
+consecutive saves without reload. It checks real HTTP mutation results, database
+state, upload bytes and browser errors. Normal backend test runs skip this suite.
