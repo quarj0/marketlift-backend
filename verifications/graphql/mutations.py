@@ -123,7 +123,7 @@ class VerificationMutation:
 
         require_staff(info, roles={"admin", "moderator"})
         try:
-            item = refresh(_get(id))
+            item = refresh(_get(id), for_admin=True)
         except ValidationError as exc:
             raise validation_error(
                 exc, code="VERIFICATION_REFRESH_UNAVAILABLE"

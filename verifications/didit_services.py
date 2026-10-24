@@ -458,7 +458,7 @@ def start_payment_verification(*, seller, consent):
     return item
 
 
-def refresh(item):
+def refresh(item, *, for_admin=False):
     if item.provider != "didit" or not item.provider_reference:
         return item
     # Hold the row lock through retrieval so concurrent refreshes cannot apply
@@ -473,7 +473,7 @@ def refresh(item):
         try:
             decision = DiditClient().decision(item.provider_reference)
         except DiditUnavailable as exc:
-            raise ValidationError(str(exc)) from exc
+            raise ValidationError(exc.admin_message if for_admin else str(exc)) from exc
         if (
             decision.get("session_id") != item.provider_reference
             or decision.get("vendor_data") != str(item.pk)
