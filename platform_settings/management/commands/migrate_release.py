@@ -37,6 +37,9 @@ class Command(BaseCommand):
             call_command(
                 "migrate", interactive=False, stdout=self.stdout, stderr=self.stderr
             )
+            call_command(
+                "install_posting_catalog", stdout=self.stdout, stderr=self.stderr
+            )
         finally:
             with connection.cursor() as cursor:
                 cursor.execute("SELECT pg_advisory_unlock(%s)", [MIGRATION_LOCK_ID])

@@ -110,6 +110,18 @@ provider evidence in the Didit console. Marketlift's approve mutation cannot
 bypass provider checks. Inconclusive provider cases must be resolved in Didit;
 rejected applicants can retry within the attempt limit.
 
+If refresh fails, staff receive a safe diagnostic for API authentication (401),
+access (403), missing session (404), rate limiting (429), timeout or connectivity.
+Check the dev backend's Coolify configuration against the Didit application and
+Sandbox/Live mode that created the original session. In particular, a key from a
+different application cannot retrieve an existing session. A configured API key
+alone does not prove that Didit accepts it. Saved Tier 1 database-validation
+request IDs are also session IDs and use the same decision retrieval endpoint.
+Backend warning logs include only the operation, failure category and HTTP
+status, never credentials, session IDs, identity data or provider response bodies.
+Sellers retain a generic unavailable message; a failed refresh does not approve
+or change their verification.
+
 Online checkout and withdrawals require a current Tier 2 grant regardless of a
 category's older verified-seller flag. Suspension and provider revocation/expiry
 remove payment eligibility. Revoking Tier 1 also invalidates its Tier 2 attempts;

@@ -51,6 +51,8 @@ class CategorySummaryType:
     icon: str
     image_url: str | None
     active: bool
+    minimum_images: int | None
+    search_keywords: list[str]
     subcategories: list["CategorySummaryType"]
 
 
@@ -62,6 +64,8 @@ class CategoryType:
     icon: str
     image_url: str | None
     active: bool
+    minimum_images: int | None
+    search_keywords: list[str]
     schema_version: int
     description: str
     pricing: CategoryPricingType

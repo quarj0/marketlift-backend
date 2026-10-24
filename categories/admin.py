@@ -16,10 +16,12 @@ class CategoryFieldAdmin(admin.ModelAdmin):
         "label",
         "field_type",
         "required",
+        "active",
         "filterable",
         "allow_custom_value",
     )
     list_filter = (
+        "active",
         "field_type",
         "required",
         "filterable",
@@ -38,10 +40,12 @@ class CategoryAdmin(admin.ModelAdmin):
         "slug",
         "active",
         "schema_version",
+        "minimum_images",
         "sort_order",
         "updated_at",
     )
     list_filter = ("active", "pricing_mode", "condition_enabled")
+    list_editable = ("minimum_images",)
     search_fields = ("name", "slug", "description")
     ordering = ("sort_order", "name")
     prepopulated_fields = {"slug": ("name",)}

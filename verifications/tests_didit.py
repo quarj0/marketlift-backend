@@ -500,6 +500,58 @@ class DiditVerificationTests(TestCase):
             HTTP_X_TIMESTAMP=str(event["timestamp"]),
         )
 
+    def test_admin_refresh_gets_actionable_provider_error_but_seller_does_not(self):
+        item = V.objects.create(
+            seller=self.seller,
+            tier=1,
+            provider="didit",
+            provider_reference=str(uuid4()),
+            legal_name="Seller One",
+            birth_date=DOB,
+            status=V.Status.REVIEW,
+        )
+        self.client_provider.decision.side_effect = DiditUnavailable(
+            reason="session_missing", http_status=404
+        )
+        self.user.is_staff = True
+        self.user.save(update_fields=["is_staff"])
+        self.client.force_login(self.user)
+        admin = self.client.post(
+            "/graphql/",
+            {
+                "query": "mutation($id:ID!){refreshDiditVerification(id:$id){id status}}",
+                "variables": {"id": str(item.pk)},
+            },
+            content_type="application/json",
+        )
+        self.assertIn("HTTP 404", admin.json()["errors"][0]["message"])
+        seller = self.client.post(
+            "/graphql/",
+            {
+                "query": "mutation($id:ID!){refreshSellerVerification(id:$id){id status}}",
+                "variables": {"id": str(item.pk)},
+            },
+            content_type="application/json",
+        )
+        self.assertIn("temporarily unavailable", seller.json()["errors"][0]["message"])
+        self.assertNotIn("404", seller.json()["errors"][0]["message"])
+        self.user.is_staff = False
+        self.user.save(update_fields=["is_staff"])
+        denied = self.client.post(
+            "/graphql/",
+            {
+                "query": "mutation($id:ID!){refreshDiditVerification(id:$id){id status}}",
+                "variables": {"id": str(item.pk)},
+            },
+            content_type="application/json",
+        )
+        self.assertEqual(
+            denied.json()["errors"][0]["extensions"]["code"],
+            "ADMIN_PERMISSION_REQUIRED",
+        )
+        item.refresh_from_db()
+        self.assertEqual(item.status, V.Status.REVIEW)
+
 
 @override_settings(DIDIT_API_KEY="test-only", IS_PRODUCTION=False)
 class DiditTransportTests(SimpleTestCase):
@@ -540,3 +592,76 @@ class DiditTransportTests(SimpleTestCase):
         self.assertEqual(
             safe_session_url("https://verify.didit.me/a"), "https://verify.didit.me/a"
         )
+
+    def test_upstream_http_failures_are_classified_without_disclosing_payloads(self):
+        for status, reason in [
+            (401, "authentication"),
+            (403, "permission"),
+            (404, "session_missing"),
+            (429, "rate_limit"),
+            (503, "provider_error"),
+        ]:
+            with (
+                self.subTest(status=status),
+                patch("verifications.didit.httpx.Client") as factory,
+            ):
+                client = factory.return_value.__enter__.return_value
+                client.request.return_value = httpx.Response(
+                    status,
+                    json={"private": "private provider details"},
+                    request=httpx.Request(
+                        "GET",
+                        "https://verification.didit.me/private-session-id",
+                        headers={"x-api-key": "private-key"},
+                    ),
+                )
+                with self.assertLogs("verifications.didit", level="WARNING") as logged:
+                    with self.assertRaises(DiditUnavailable) as raised:
+                        DiditClient().decision(str(uuid4()))
+                error = raised.exception
+                self.assertEqual(error.reason, reason)
+                self.assertEqual(error.http_status, status)
+                self.assertIn("temporarily unavailable", str(error))
+                self.assertIn(f"http_status={status}", " ".join(logged.output))
+                for private in [
+                    "private provider details",
+                    "private-session-id",
+                    "private-key",
+                ]:
+                    self.assertNotIn(
+                        private,
+                        " ".join(logged.output) + error.admin_message + str(error),
+                    )
+
+    def test_timeout_connection_and_invalid_json_have_distinct_safe_diagnostics(self):
+        cases = [
+            (httpx.ReadTimeout("private timeout detail"), "timeout"),
+            (httpx.ConnectError("private network detail"), "connection"),
+            (None, "invalid_response"),
+        ]
+        for cause, reason in cases:
+            with (
+                self.subTest(reason=reason),
+                patch("verifications.didit.httpx.Client") as factory,
+            ):
+                client = factory.return_value.__enter__.return_value
+                if cause:
+                    client.request.side_effect = cause
+                else:
+                    client.request.return_value = httpx.Response(
+                        200,
+                        text="private invalid body",
+                        request=httpx.Request(
+                            "GET", "https://verification.didit.me/private-session-id"
+                        ),
+                    )
+                with self.assertLogs("verifications.didit", level="WARNING") as logged:
+                    with self.assertRaises(DiditUnavailable) as raised:
+                        DiditClient().decision(str(uuid4()))
+                self.assertEqual(raised.exception.reason, reason)
+                self.assertNotIn(
+                    "private",
+                    " ".join(logged.output)
+                    + raised.exception.admin_message
+                    + str(raised.exception),
+                )
