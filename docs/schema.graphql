@@ -266,6 +266,8 @@ type CategorySummaryType {
   icon: String!
   imageUrl: String
   active: Boolean!
+  minimumImages: Int
+  searchKeywords: [String!]!
   subcategories: [CategorySummaryType!]!
 }
 
@@ -276,6 +278,8 @@ type CategoryType {
   icon: String!
   imageUrl: String
   active: Boolean!
+  minimumImages: Int
+  searchKeywords: [String!]!
   schemaVersion: Int!
   description: String!
   pricing: CategoryPricingType!
