@@ -110,3 +110,29 @@ Private/evidence objects are authorized through Marketlift before storage access
 ## Credentials and dependencies
 
 The S3-compatible adapter uses Marketlift's existing HTTP client dependency and AWS Signature V4 directly, so no Cloudflare-specific SDK is required. Do not put object-storage credentials in frontend environment variables or commit them to the repository.
+
+## Isolated development storage
+
+Neon hosts the PostgreSQL database. Uploaded media stays in separate Cloudflare
+R2 buckets. The development buckets are `marketlift-dev-public`,
+`marketlift-dev-private`, `marketlift-dev-evidence`, and `marketlift-dev-temp`.
+They were created with CORS allowing only `https://dev.marketlift.com.br` and
+`https://dash-dev.marketlift.com.br`; the temporary bucket permits GET, HEAD and
+PUT with Content-Type, and the others permit GET and HEAD. Credentials and
+signed URLs still control access. Public access is not enabled on these buckets.
+
+Apply [the dev environment values](storage/dev-r2.env.example) to the **dev
+backend application** in Coolify, together with S3 Object Read & Write
+credentials scoped to those four buckets. Redeploy the dev backend after saving.
+Keep the production bucket variables unchanged. No database migration is needed.
+Existing development media stored under the previous bucket mapping must be
+re-uploaded or selectively migrated with the same object keys; switching bucket
+names does not copy files.
+
+The prepare response also advertises an authenticated API `fallbackUrl` when
+supported. If a direct storage fetch fails at the network/CORS layer, the browser
+retries that prepared asset through Django with session authentication and CSRF.
+Django checks ownership, purpose, pending status, expiry, MIME type and exact byte
+size before writing the bounded body to storage. The normal complete/validation
+and promotion steps still run. HTTP errors do not trigger a fallback, and the
+listing publish mutation is never retried automatically.

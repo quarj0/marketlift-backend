@@ -74,6 +74,11 @@ class PrepareUploadView(APIView):
                     "headers": target.headers,
                     "fields": target.fields,
                 },
+                "fallbackUrl": (
+                    f"/api/v1/uploads/{asset.id}/content/"
+                    if get_storage_backend(asset.storage_alias).supports_proxy_upload
+                    else None
+                ),
             },
             status=status.HTTP_201_CREATED,
         )
@@ -83,8 +88,8 @@ class UploadContentView(APIView):
     permission_classes = [AllowAny]
 
     def put(self, request, asset_id):
-        # Session-authenticated local development upload. Remote storage
-        # backends can instead return their own signed target from /prepare/.
+        # Authenticated fallback when a browser cannot reach a direct storage
+        # target, and the primary upload path for local storage.
         if not request.user or not request.user.is_authenticated:
             return Response(
                 {"detail": "Authentication required."},
