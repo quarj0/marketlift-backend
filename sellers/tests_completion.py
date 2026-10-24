@@ -220,6 +220,8 @@ class SellerCompletionTests(TestCase):
     def test_public_seller_phone_respects_seller_visibility_setting(self):
         self.seller_user.phone = "+5511999999999"
         self.seller_user.save(update_fields=("phone", "updated_at"))
+        self.seller.public_phone = "+5511999999999"
+        self.seller.save(update_fields=("public_phone",))
         visible = seller_to_type(self.seller)
         self.assertEqual(visible.phone, "+5511999999999")
 

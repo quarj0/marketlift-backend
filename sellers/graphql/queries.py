@@ -52,6 +52,10 @@ def seller_queryset(*, viewer=None, admin=False):
 @strawberry.type
 class SellerQuery:
     @strawberry.field
+    def my_seller_profile(self, info: strawberry.Info) -> SellerType:
+        return seller_to_type(require_seller(info), owner=True)
+
+    @strawberry.field
     def seller(self, info: strawberry.Info, id: strawberry.ID) -> SellerType | None:
         try:
             return seller_to_type(

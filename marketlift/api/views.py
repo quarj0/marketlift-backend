@@ -5,6 +5,7 @@ from asgiref.sync import async_to_sync
 from channels.layers import get_channel_layer
 from django.core.cache import cache
 from django.db import connection
+from django.db.migrations.executor import MigrationExecutor
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
@@ -155,6 +156,13 @@ def readiness(request):
         checks["database"] = "ok"
     except Exception:
         checks["database"] = "unavailable"
+
+    try:
+        executor = MigrationExecutor(connection)
+        pending = executor.migration_plan(executor.loader.graph.leaf_nodes())
+        checks["migrations"] = "pending" if pending else "ok"
+    except Exception:
+        checks["migrations"] = "unavailable"
 
     try:
         if connection.vendor == "postgresql":

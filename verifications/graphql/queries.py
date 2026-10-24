@@ -5,11 +5,43 @@ from django.utils import timezone
 from marketlift.graphql.auth import require_seller, require_staff
 from verifications.models import VerificationSubmission
 from .mappers import verification_to_type
-from .types import VerificationQueueSummaryType, VerificationType
+from .types import (
+    VerificationQueueSummaryType,
+    VerificationType,
+    SellerVerificationOverview,
+)
 
 
 @strawberry.type
 class VerificationQuery:
+    @strawberry.field
+    def seller_verification_overview(
+        self, info: strawberry.Info
+    ) -> SellerVerificationOverview:
+        from django.conf import settings
+        from verifications.didit import configured
+        from verifications.didit_services import available
+
+        seller = require_seller(info)
+        rows = VerificationSubmission.objects.filter(seller=seller).order_by(
+            "-submitted_at"
+        )
+        # Legacy manual/Stripe badges do not count as the Didit prerequisite.
+        first = rows.filter(
+            tier=1, **({"provider": "didit"} if seller.country_code == "BR" else {})
+        ).first()
+        second = rows.filter(tier=2).first()
+        enabled = settings.MARKETLIFT_IDENTITY_VERIFICATION_ENABLED and available(
+            seller
+        )
+        return SellerVerificationOverview(
+            tier1=verification_to_type(first) if first else None,
+            tier2=verification_to_type(second) if second else None,
+            details_available=bool(enabled and configured()),
+            payments_available=bool(enabled and configured(payment=True)),
+            payment_identity_verified=seller.payment_verified,
+        )
+
     @strawberry.field
     def my_seller_verification(self, info: strawberry.Info) -> VerificationType | None:
         seller = require_seller(info)

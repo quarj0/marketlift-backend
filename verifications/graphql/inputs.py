@@ -6,6 +6,7 @@ import strawberry
 class VerificationSubmissionInput:
     legal_name: str
     birth_date: date
+    consent: bool = False
     identity_number: str | None = None
     identity_type: str | None = None
     country_code: str | None = None

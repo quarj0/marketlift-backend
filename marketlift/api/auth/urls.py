@@ -1,5 +1,11 @@
 from django.urls import path
 from accounts.export import AccountActivityExportView
+from .google_views import (
+    GoogleCallbackView,
+    GooglePendingView,
+    GoogleStartView,
+    GoogleStatusView,
+)
 from .views import (
     AdminInvitationAcceptView,
     AdminLoginView,
@@ -16,6 +22,10 @@ from .views import (
 )
 
 urlpatterns = [
+    path("google/", GoogleStatusView.as_view(), name="auth-google-status"),
+    path("google/start/", GoogleStartView.as_view(), name="auth-google-start"),
+    path("google/pending/", GooglePendingView.as_view(), name="auth-google-pending"),
+    path("google/callback/", GoogleCallbackView.as_view(), name="auth-google-callback"),
     path(
         "activity-export/",
         AccountActivityExportView.as_view(),

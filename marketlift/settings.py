@@ -337,6 +337,10 @@ CELERY_TASK_TRACK_STARTED = True
 CELERY_TASK_TIME_LIMIT = int(os.getenv("CELERY_TASK_TIME_LIMIT", "300"))
 CELERY_TIMEZONE = TIME_ZONE
 CELERY_BEAT_SCHEDULE = {
+    "drain-didit-webhooks": {
+        "task": "verifications.tasks.drain_didit_webhook_events",
+        "schedule": 10.0,
+    },
     "expire-due-seller-subscriptions": {
         "task": "subscriptions.tasks.expire_due_seller_subscriptions",
         "schedule": 3600.0,
@@ -477,6 +481,13 @@ MARKETLIFT_IDENTITY_PROVIDER_READY = env_bool(
     "MARKETLIFT_IDENTITY_PROVIDER_READY", False
 )
 
+# Backend-only. The webhook secret is a real local HMAC key, not an outbound
+# proxy placeholder. Never expose any of these through NEXT_PUBLIC_*.
+DIDIT_API_KEY = env_text("DIDIT_API_KEY")
+DIDIT_WEBHOOK_SECRET = env_text("DIDIT_WEBHOOK_SECRET")
+DIDIT_TIER2_WORKFLOW_ID = env_text("DIDIT_TIER2_WORKFLOW_ID")
+DIDIT_ENVIRONMENT = env_text("DIDIT_ENVIRONMENT", "sandbox")
+
 # Stripe Connect is explicitly gated independently of seller subscriptions.
 MARKETLIFT_COMMERCE_ENABLED = env_bool("MARKETLIFT_COMMERCE_ENABLED", False)
 # Marketplace buyer/seller commerce. Stripe Connect is the production provider.
@@ -516,6 +527,11 @@ PAYSTACK_CALLBACK_URL = os.getenv("PAYSTACK_CALLBACK_URL", "").strip()
 
 
 # Production/security controls.
+GOOGLE_OAUTH_CLIENT_ID = env_text("GOOGLE_OAUTH_CLIENT_ID")
+GOOGLE_OAUTH_CLIENT_SECRET = env_text("GOOGLE_OAUTH_CLIENT_SECRET")
+# Explicit callback prevents a request Host header selecting the OAuth redirect.
+GOOGLE_OAUTH_REDIRECT_URI = env_text("GOOGLE_OAUTH_REDIRECT_URI")
+
 MARKETLIFT_ADMIN_SESSION_ORIGINS = env_list(
     "MARKETLIFT_ADMIN_SESSION_ORIGINS", MARKETLIFT_ADMIN_FRONTEND_URL
 )

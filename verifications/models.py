@@ -1,6 +1,7 @@
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import models
+from django.utils import timezone
 
 from marketlift.common.models import UUIDTimeStampedModel
 
@@ -27,6 +28,12 @@ class VerificationSubmission(UUIDTimeStampedModel):
         on_delete=models.CASCADE,
         related_name="verification_submissions",
     )
+    tier = models.PositiveSmallIntegerField(
+        default=1, choices=((1, "Seller details"), (2, "Payment identity"))
+    )
+    verification_url = models.URLField(max_length=1000, blank=True)
+    workflow_id = models.CharField(max_length=80, blank=True)
+    consented_at = models.DateTimeField(null=True, blank=True)
     status = models.CharField(
         max_length=16, choices=Status.choices, default=Status.PENDING
     )
@@ -79,7 +86,7 @@ class VerificationSubmission(UUIDTimeStampedModel):
         ]
         constraints = [
             models.UniqueConstraint(
-                fields=("seller",),
+                fields=("seller", "tier"),
                 condition=models.Q(status__in=("pending", "review")),
                 name="verifications_one_open_per_seller",
             )
@@ -95,12 +102,79 @@ class VerificationSubmission(UUIDTimeStampedModel):
     def save(self, *args, **kwargs):
         if self.pk:
             previous = type(self).objects.filter(pk=self.pk).values("status").first()
-            if previous and previous["status"] in {
-                self.Status.VERIFIED,
-                self.Status.REJECTED,
-            }:
+            if (
+                self.provider != "didit"
+                and previous
+                and previous["status"]
+                in {
+                    self.Status.VERIFIED,
+                    self.Status.REJECTED,
+                }
+            ):
                 if self.status != previous["status"]:
                     raise ValidationError(
                         "A final verification decision cannot be changed."
                     )
         super().save(*args, **kwargs)
+
+
+class VerifiedIdentityClaim(UUIDTimeStampedModel):
+    """One CPF per seller; a unique claim serializes simultaneous approvals.
+
+    Only the keyed digest is retained, never the CPF or biometric media.
+    """
+
+    seller = models.OneToOneField("sellers.SellerProfile", on_delete=models.CASCADE)
+    identity_digest = models.CharField(max_length=64, unique=True)
+
+
+class DiditWebhookEvent(UUIDTimeStampedModel):
+    """Durable inbox containing only the authenticated routing envelope, never KYC data."""
+
+    deduplication_key = models.CharField(max_length=64, unique=True)
+    event_id = models.CharField(max_length=36, blank=True)
+    application_id = models.CharField(max_length=36, blank=True)
+    environment = models.CharField(max_length=8)
+    webhook_type = models.CharField(max_length=40)
+    resource_kind = models.CharField(max_length=20)
+    resource_id = models.CharField(max_length=160)
+    provider_status = models.CharField(max_length=64, blank=True)
+    provider_created_at = models.PositiveBigIntegerField()
+    attempts = models.PositiveIntegerField(default=0)
+    next_attempt_at = models.DateTimeField(default=timezone.now)
+    processed_at = models.DateTimeField(null=True, blank=True)
+    last_error = models.CharField(max_length=40, blank=True)
+    exhausted = models.BooleanField(default=False)
+
+    class Meta:
+        indexes = [
+            models.Index(
+                fields=("exhausted", "processed_at", "next_attempt_at"),
+                name="didit_inbox_ready_idx",
+            )
+        ]
+
+
+class DiditResourceState(UUIDTimeStampedModel):
+    """Latest signed provider status; independent of seller grants and Stripe state."""
+
+    application_id = models.CharField(max_length=36, blank=True)
+    environment = models.CharField(max_length=8)
+    resource_kind = models.CharField(max_length=20)
+    resource_id = models.CharField(max_length=160)
+    provider_status = models.CharField(max_length=64, blank=True)
+    provider_created_at = models.PositiveBigIntegerField()
+    last_event = models.ForeignKey(DiditWebhookEvent, on_delete=models.PROTECT)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=(
+                    "application_id",
+                    "environment",
+                    "resource_kind",
+                    "resource_id",
+                ),
+                name="didit_unique_resource",
+            )
+        ]

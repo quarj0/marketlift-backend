@@ -88,6 +88,23 @@ def identity_provider_readiness(market: Market) -> tuple[bool, str]:
     if not getattr(settings, "MARKETLIFT_IDENTITY_VERIFICATION_ENABLED", False):
         return False, "Identity verification is globally disabled."
     provider = (market.identity_provider or "disabled").strip().lower()
+    if provider == "didit":
+        from verifications.didit import configured
+
+        if market.code != "BR":
+            return (
+                False,
+                "Didit two-tier verification is currently configured for Brazil only.",
+            )
+        if not configured(payment=True):
+            return (
+                False,
+                "Configure Didit API access, Tier 2 workflow, webhook signing secret and live mode in production.",
+            )
+        return (
+            True,
+            "Didit Brazil two-tier verification is configured; validate the live workflow before launch.",
+        )
     if provider in {"", "disabled", "internal"}:
         return False, "A certified external identity provider is not configured."
     if not getattr(settings, "MARKETLIFT_IDENTITY_PROVIDER_READY", False):

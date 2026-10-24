@@ -61,6 +61,7 @@ class RiderDeliverySecurityTests(TestCase):
             user=self.seller_user,
             display_name="Rider Shop",
             verified_at=timezone.now(),
+            payment_verified_at=timezone.now(),
         )
         self.category = Category.objects.create(
             slug="delivery-security",

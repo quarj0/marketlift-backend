@@ -113,6 +113,15 @@ class User(AbstractUser):
         return self.full_name.split()[0] if self.full_name else self.email
 
 
+class GoogleIdentity(UUIDTimeStampedModel):
+    """Stable Google subject binding. Never persist OAuth access/refresh tokens."""
+
+    user = models.OneToOneField(
+        User, on_delete=models.CASCADE, related_name="google_identity"
+    )
+    subject = models.CharField(max_length=255, unique=True)
+
+
 class AccountSettings(UUIDTimeStampedModel):
     class Language(models.TextChoices):
         ENGLISH = "en", "English"
