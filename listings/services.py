@@ -704,6 +704,8 @@ def update_listing(
     video_upload_id=None,
     remove_video: bool = False,
 ):
+    previous_category = listing.category
+    category_changed = category.pk != listing.category_id
     condition = _normalize_listing_condition(condition)
     if listing.seller_deleted_at is not None:
         raise ValidationError("A deleted listing cannot be edited.")
@@ -781,6 +783,20 @@ def update_listing(
         video_upload_id=video_upload_id,
         remove_video=remove_video,
     )
+    if category_changed:
+        # A category correction must satisfy the new category's photo rules.
+        if listing.status == Listing.Status.PUBLISHED:
+            validate_listing_photo_count(listing)
+        # Reconfirm checkout/fulfilment against the new category's commerce policy.
+        from payments.commerce_models import ListingCommerceSettings
+        from audit.services import record_audit_event
+
+        ListingCommerceSettings.objects.filter(listing=listing).update(checkout_enabled=False, updated_at=timezone.now())
+        record_audit_event(
+            actor=listing.seller.user, action="listing.category_changed", target=listing,
+            target_type="listing", target_label=listing.title,
+            metadata={"previous_category": previous_category.slug if previous_category else "", "category": category.slug},
+        )
     return listing
 
 

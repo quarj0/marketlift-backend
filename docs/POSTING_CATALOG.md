@@ -77,3 +77,18 @@ The Docker health check allows a 90-second startup grace period and six retries.
 It checks the same `PORT` as the web process (default 8000). Migrations and catalog
 installation still finish before Daphne starts accepting traffic. Keep the
 health check enabled; a startup failure still prevents an unhealthy rollout.
+
+## Correcting a published listing's category
+
+Sellers may correct the category of the same item from Edit listing. The editor
+shows the full selected path, requires confirmation for a published listing, and
+clears category-specific answers when a different category is selected. The new
+category's required fields and photo limits are validated before committing.
+Invalid corrections roll back without changing the listing or commerce settings.
+
+A successful correction keeps the listing ID, URL, publication status and existing
+promotion expiry dates. It records `listing.category_changed` with the old and new
+category slugs. Online checkout is disabled so the seller must review fulfillment
+and checkout against the new category policy. Ordinary edits within the same
+category preserve the existing checkout preference. Category corrections do not
+allow rejected or removed listings to bypass the existing editing restrictions.
