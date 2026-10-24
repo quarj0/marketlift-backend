@@ -156,10 +156,14 @@ def _validate_scalar(field: CategoryField, value):
         if isinstance(value, str):
             value = [value]  # Legacy single-choice values.
         if not isinstance(value, list) or not 1 <= len(value) <= 12:
-            raise ValidationError({field.key: f"Choose at least one valid {field.label}."})
+            raise ValidationError(
+                {field.key: f"Choose at least one valid {field.label}."}
+            )
         options = {
             token.casefold(): option_value
-            for option_value, option_label in field.options.filter(active=True).values_list("value", "label")
+            for option_value, option_label in field.options.filter(
+                active=True
+            ).values_list("value", "label")
             for token in (option_value, option_label)
         }
         selected = []
@@ -275,6 +279,8 @@ def validate_listing_payload(
 
     normalized: dict[str, tuple[CategoryField, object]] = {}
     for field in fields:
+        if not field.active:
+            continue
         raw = attributes.get(field.key)
         if raw is None or raw == "" or raw == []:
             if field.required:
@@ -389,7 +395,6 @@ def _perceptual_hash_distance(left: str, right: str) -> int:
         return 999
 
 
-
 def _listing_max_images(category: Category) -> int:
     """Return the photo cap for a listing category.
 
@@ -414,6 +419,13 @@ def _listing_min_images(category: Category) -> int:
     """Jobs and professional services are text-first; goods keep the platform limit."""
     from platform_settings.services import get_platform_configuration
 
+    root = category
+    photo_ancestors = set()
+    while root and root.pk not in photo_ancestors:
+        photo_ancestors.add(root.pk)
+        if root.minimum_images is not None:
+            return root.minimum_images
+        root = root.parent if root.parent_id else None
     root = category
     seen = set()
     while root.parent_id and root.parent_id not in seen:

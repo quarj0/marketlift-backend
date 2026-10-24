@@ -79,7 +79,10 @@ class MigrationLockTests(TransactionTestCase):
                 side_effect=migrate,
             ) as apply:
                 call_command("migrate_release", stdout=StringIO())
-                apply.assert_called_once()
+                self.assertEqual(
+                    [call.args[0] for call in apply.call_args_list],
+                    ["migrate", "install_posting_catalog"],
+                )
             self.assertTrue(self.try_lock(other))
         finally:
             other.close()

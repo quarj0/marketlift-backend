@@ -78,7 +78,7 @@ class ListingPostingFlowTests(TestCase):
             )
         )
 
-    def post(self, category, photos):
+    def post(self, category, photos, *, attributes=None, condition=""):
         result = self.http.post(
             "/graphql/",
             {
@@ -86,6 +86,8 @@ class ListingPostingFlowTests(TestCase):
                 "variables": {
                     "input": {
                         "categoryId": category.slug,
+                        "attributes": attributes or {},
+                        "condition": condition,
                         "title": "TEST listing posting check",
                         "description": "A clearly labelled test listing used to verify complete publishing.",
                         "price": 50,
@@ -161,3 +163,47 @@ class ListingPostingFlowTests(TestCase):
         self.assertEqual(
             UploadAsset.objects.filter(pk__in=photos, status="attached").count(), 3
         )
+
+    def test_flash_drive_can_publish_with_one_real_photo_and_its_own_specs(self):
+        from io import StringIO
+
+        call_command("install_posting_catalog", stdout=StringIO())
+        flash = Category.objects.get(slug="flash-drives")
+        stream = io.BytesIO()
+        Image.new("RGB", (640, 480), "red").save(stream, format="JPEG")
+        payload = stream.getvalue()
+        prepared = self.http.post(
+            "/api/v1/uploads/prepare/",
+            {
+                "purpose": "listing_image",
+                "name": "pendrive.jpg",
+                "mimeType": "image/jpeg",
+                "size": len(payload),
+            },
+            content_type="application/json",
+            HTTP_X_CSRFTOKEN=self.csrf,
+        )
+        self.assertEqual(prepared.status_code, 201)
+        asset_id = prepared.json()["upload"]["id"]
+        uploaded = self.http.put(
+            f"/api/v1/uploads/{asset_id}/content/",
+            payload,
+            content_type="image/jpeg",
+            HTTP_X_CSRFTOKEN=self.csrf,
+        )
+        self.assertEqual(uploaded.status_code, 204)
+        completed = self.http.post(
+            f"/api/v1/uploads/{asset_id}/complete/",
+            {},
+            content_type="application/json",
+            HTTP_X_CSRFTOKEN=self.csrf,
+        )
+        self.assertEqual(completed.status_code, 200)
+        result = self.post(
+            flash,
+            [asset_id],
+            attributes={"capacity_gb": "64", "interface": "USB-C"},
+            condition="Brand New",
+        )
+        self.assertEqual(len(result["images"]), 1)
+        self.assertEqual(UploadAsset.objects.get(pk=asset_id).status, "attached")
