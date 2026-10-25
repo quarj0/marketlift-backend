@@ -765,3 +765,12 @@ CELERY_BEAT_SCHEDULE["worker-heartbeat"] = {
     "task": "marketlift.tasks.worker_heartbeat",
     "schedule": 60.0,
 }
+
+# DSN is optional: local development and unconfigured deployments report nothing.
+from marketlift.sentry_reporting import initialize_sentry
+
+initialize_sentry(
+    dsn=env_text("SENTRY_DSN"),
+    environment=env_text("SENTRY_ENVIRONMENT", MARKETLIFT_ENV),
+    release=env_text("SENTRY_RELEASE"),
+)

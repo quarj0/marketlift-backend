@@ -86,3 +86,7 @@ Export the exact GraphQL SDL with:
 ```bash
 uv run python manage.py export_graphql_schema
 ```
+
+## Error reporting
+
+See [Sentry setup](docs/SENTRY.md) for project creation, deployment variables, source maps, and privacy defaults.

@@ -23,6 +23,7 @@ dependencies = [
     "django-anymail>=15.1",
     "stripe==15.6.1",
     "google-auth[requests]>=2.40,<3",
+    "sentry-sdk[celery,django]>=2,<3",
 ]
 
 [tool.uv.workspace]
