@@ -177,3 +177,33 @@ actual provider billing. Registry queries and answered retries can be billable.
 - https://docs.didit.me/sessions-api/retrieve-session
 - https://docs.didit.me/reference/data-models
 - https://docs.didit.me/integration/webhooks
+
+## Reset one dev test account
+
+Use the **dev backend container terminal** in Coolify after deploying the current
+backend `dev` branch. The command refuses production environments and Didit live
+mode. Do not override production environment variables to bypass those checks.
+
+Preview:
+
+```sh
+python manage.py reset_test_verification --email seller@example.invalid
+```
+
+Apply for that exact account:
+
+```sh
+python manage.py reset_test_verification --email seller@example.invalid --apply
+```
+
+It removes only that seller's local verification attempts/identity claim and old
+verification notifications, clears its two verification grants, records an audit
+event, and retires pending retries for the old Didit session references. Account,
+listings, plans, orders, payments and Stripe records are preserved. Old provider
+references cannot match new attempts and re-grant verification. Payment identity
+must be completed again before verification-gated payment functions are available.
+The removed attempts no longer count against Marketlift's daily retry limit.
+
+This does not erase Didit's own sessions or bypass its duplicate checks. Reload
+the Verification page and start Tier 1 again; no database restart is needed.
+A local reset does not resolve provider-side HTTP 404/application-mode mismatches.
