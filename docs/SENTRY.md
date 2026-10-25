@@ -93,17 +93,43 @@ against a local intercepted envelope transport. Build with the **local test DSN*
 Backend tests use an in-memory transport:
 
 ```sh
-python manage.py test marketlift.tests.test_observability marketlift.graphql.tests_errors --noinput
+SENTRY_DSN= python manage.py test marketlift.tests.test_observability marketlift.graphql.tests_errors --noinput
 ```
 
 Local tests prove capture and scrubbing; they do not prove ingestion into the
-organization. After configuring real DSNs and deploying, trigger one controlled
-frontend error via the browser console and confirm it in the project's Issues:
+organization. After configuring real DSNs, trigger one controlled error from a temporary
+application button on a local or controlled test page, then remove the trigger:
 
-```js
-setTimeout(() => { throw new Error("Marketlift Sentry setup verification"); }, 0);
+```tsx
+<button onClick={() => { throw new Error("Marketlift Sentry setup verification"); }}>
+  Verify error reporting
+</button>
 ```
+
+Use an actual application callback: browser developer-console errors can be
+sandboxed and may not exercise the app's global handlers.
 
 Use no personal data in the test error. Confirm environment, release, stack
 frames, and browser version. Source-map verification requires an uploaded map
 and a matching release. No public error-trigger endpoint is added to the apps.
+
+## Verified live connection — 25 October 2026
+
+The supplied Next.js project (ID `4512316324577360`, EU ingestion) is shared by
+the marketplace and admin, distinguished by `service` tags. The Django/Celery
+project is `4512316337881168`, also using EU ingestion. Actual DSNs are stored in
+ignored local environment files and deployment settings, not in tracked source.
+
+Controlled errors from temporary routes in the running marketplace, admin and
+Django applications passed through their actual SDK initialization. All three
+envelopes received HTTP 200 from Sentry ingestion, with environment
+`setup-verification`. Temporary error routes were then removed. This confirms
+delivery, not authenticated issue lookup or frontend source-map readability.
+Those checks require the pending Sentry setup authorization.
+
+The user also received the Django verification email and shared its traceback,
+confirming server-side processing and readable Python frames (`verify_failure`,
+line 12). This was an intentional test, not a real application defect. The
+temporary trigger file is removed from the shipped source. Frontend source-map
+upload/inspection still needs authenticated build credentials; a DSN cannot
+perform those management operations.
