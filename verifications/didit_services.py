@@ -114,15 +114,20 @@ def _identity_matches(row, attempt):
         )
     except ValidationError:
         return False
+    if attempt.first_name and row.get("first_name") and row.get("last_name"):
+        name_matches = _name(row["first_name"]) == _name(attempt.first_name) and _name(
+            row["last_name"]
+        ) == _name(attempt.last_name)
+    else:
+        name_matches = _name(
+            row.get("full_name")
+            or " ".join([row.get("first_name") or "", row.get("last_name") or ""])
+        ) == _name(attempt.legal_name)
     return (
         identity_digest(cpf, country_code="BR", identity_type="cpf")
         == attempt.identity_digest
         and str(row.get("date_of_birth") or "") == attempt.birth_date.isoformat()
-        and _name(
-            row.get("full_name")
-            or " ".join([row.get("first_name") or "", row.get("last_name") or ""])
-        )
-        == _name(attempt.legal_name)
+        and name_matches
     )
 
 
@@ -331,10 +336,23 @@ def _finish(attempt_id, *, status, checks, reference=None):
     return item
 
 
-def submit_details(*, seller, cpf, legal_name, birth_date, consent):
+def submit_details(
+    *, seller, cpf, legal_name, birth_date, consent, first_name=None, last_name=None
+):
     require_didit(seller)
     if not consent:
         raise ValidationError("Consent is required to verify your identity details.")
+    if first_name is not None or last_name is not None:
+        if (
+            not isinstance(first_name, str)
+            or not isinstance(last_name, str)
+            or not first_name.strip()
+            or not last_name.strip()
+        ):
+            raise ValidationError("Enter your first name and last name (surname).")
+        first_name = " ".join(first_name.split())
+        last_name = " ".join(last_name.split())
+        legal_name = f"{first_name} {last_name}"
     if (
         not isinstance(legal_name, str)
         or len(legal_name.strip().split()) < 2
@@ -361,6 +379,8 @@ def submit_details(*, seller, cpf, legal_name, birth_date, consent):
         seller,
         1,
         legal_name=legal_name.strip(),
+        first_name=first_name or "",
+        last_name=last_name or "",
         birth_date=birth_date,
         identity_country_code="BR",
         identity_type="cpf",
@@ -371,7 +391,12 @@ def submit_details(*, seller, cpf, legal_name, birth_date, consent):
     )
     try:
         data = DiditClient().check_details(
-            cpf=cpf, name=item.legal_name, birth_date=birth_date, attempt_id=item.id
+            cpf=cpf,
+            name=item.legal_name,
+            first_name=item.first_name,
+            last_name=item.last_name,
+            birth_date=birth_date,
+            attempt_id=item.id,
         )
     except DiditUnavailable:
         return _finish(
@@ -463,6 +488,8 @@ def start_payment_verification(*, seller, consent):
         seller,
         2,
         legal_name=tier1.legal_name,
+        first_name=tier1.first_name,
+        last_name=tier1.last_name,
         birth_date=tier1.birth_date,
         identity_country_code="BR",
         identity_type="cpf",

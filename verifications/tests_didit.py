@@ -424,6 +424,86 @@ class DiditVerificationTests(TestCase):
             self.assertEqual(refresh(item).status, V.Status.REVIEW)
         self.assertFalse(self.seller.payment_verified)
 
+    def test_explicit_name_parts_round_trip_through_graphql_and_hosted_workflow(self):
+        from marketlift.graphql.schema import schema
+
+        result = schema.execute_sync(
+            "mutation($input:VerificationSubmissionInput!){submitSellerVerification(input:$input){id legalName status}}",
+            variable_values={
+                "input": {
+                    "firstName": " Seller ",
+                    "lastName": " One ",
+                    "birthDate": DOB.isoformat(),
+                    "identityNumber": CPF,
+                    "consent": True,
+                }
+            },
+            context_value=SimpleNamespace(user=self.user),
+        )
+        self.assertIsNone(result.errors)
+        self.assertEqual(result.data["submitSellerVerification"]["status"], "verified")
+        first = V.objects.get(seller=self.seller)
+        self.assertEqual(
+            (first.first_name, first.last_name, first.legal_name),
+            ("Seller", "One", "Seller One"),
+        )
+        self.assertEqual(
+            self.client_provider.check_details.call_args.kwargs["first_name"], "Seller"
+        )
+        self.assertEqual(
+            self.client_provider.check_details.call_args.kwargs["last_name"], "One"
+        )
+        second = start_payment_verification(seller=self.seller, consent=True)
+        self.assertEqual((second.first_name, second.last_name), ("Seller", "One"))
+
+    def test_explicit_compound_names_are_not_guessed_from_the_first_space(self):
+        item = self.details(first_name=" Seller  Middle ", last_name=" de  One ")
+        self.assertEqual(item.legal_name, "Seller Middle de One")
+        self.assertEqual((item.first_name, item.last_name), ("Seller Middle", "de One"))
+        self.assertEqual(
+            self.client_provider.check_details.call_args.kwargs["first_name"],
+            "Seller Middle",
+        )
+        self.assertEqual(
+            self.client_provider.check_details.call_args.kwargs["last_name"], "de One"
+        )
+        self.assertEqual(item.status, V.Status.REVIEW)
+
+    def test_incomplete_name_parts_cannot_make_a_provider_request(self):
+        for parts in (
+            {"first_name": "Seller"},
+            {"first_name": "Seller", "last_name": " "},
+        ):
+            with (
+                self.subTest(parts=parts),
+                self.assertRaisesMessage(ValidationError, "surname"),
+            ):
+                self.details(**parts)
+        self.client_provider.check_details.assert_not_called()
+
+    def test_structured_name_matching_uses_given_and_family_names(self):
+        report = details_report()
+        report["screened_data"]["full_name"] = "One Seller"
+        self.client_provider.check_details.side_effect = lambda **kw: {
+            "request_id": str(uuid4()),
+            "vendor_data": str(kw["attempt_id"]),
+            "database_validation": report,
+        }
+        item = self.details(first_name="Seller", last_name="One")
+        self.assertEqual(item.status, V.Status.VERIFIED)
+
+    def test_swapped_given_and_family_names_do_not_match_in_live_mode(self):
+        report = details_report()
+        report["screened_data"].update(first_name="One", last_name="Seller")
+        self.client_provider.check_details.side_effect = lambda **kw: {
+            "request_id": str(uuid4()),
+            "vendor_data": str(kw["attempt_id"]),
+            "database_validation": report,
+        }
+        self.assertEqual(
+            self.details(first_name="Seller", last_name="One").status, V.Status.REVIEW
+        )
+
     def test_unverified_account_cannot_make_billable_identity_requests(self):
         self.user.email_verified_at = None
         self.user.save(update_fields=("email_verified_at",))
@@ -631,6 +711,35 @@ class DiditVerificationTests(TestCase):
 
 @override_settings(DIDIT_API_KEY="test-only", IS_PRODUCTION=False)
 class DiditTransportTests(SimpleTestCase):
+    def test_explicit_compound_names_reach_both_didit_endpoints(self):
+        with patch("verifications.didit.httpx.Client") as factory:
+            client = factory.return_value.__enter__.return_value
+            client.request.return_value.json.return_value = {}
+            DiditClient().check_details(
+                cpf=CPF,
+                name="Seller Middle de One",
+                first_name="Seller Middle",
+                last_name="de One",
+                birth_date=DOB,
+                attempt_id="attempt",
+            )
+            fields = client.request.call_args.kwargs["files"]
+            self.assertEqual(fields["first_name"], (None, "Seller Middle"))
+            self.assertEqual(fields["last_name"], (None, "de One"))
+            DiditClient().create_session(
+                SimpleNamespace(
+                    id=uuid4(),
+                    legal_name="Seller Middle de One",
+                    first_name="Seller Middle",
+                    last_name="de One",
+                    birth_date=DOB,
+                    workflow_id="workflow-test",
+                )
+            )
+            expected = client.request.call_args.kwargs["json"]["expected_details"]
+            self.assertEqual(expected["first_name"], "Seller Middle")
+            self.assertEqual(expected["last_name"], "de One")
+
     def test_database_check_uses_verified_https_and_multipart_with_explicit_service(
         self,
     ):

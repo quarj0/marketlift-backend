@@ -49,7 +49,13 @@ for the dev destination, recovery commands, event scope and acceptance checks.
 
 ## Tier 1: seller details
 
-The seller explicitly consents and enters full legal name, date of birth and CPF.
+The seller explicitly consents and enters first/given names, last/family names,
+date of birth and CPF. Keep all given/middle names together and all surnames together.
+The explicit name parts are stored alongside the combined legal name and sent
+unchanged to both standalone database validation and the hosted Tier 2 workflow.
+Existing clients may still submit `legalName`; those older requests retain the
+legacy first-space split. New clients submit `firstName` and `lastName` together.
+Deploy backend migration 0005 before deploying the updated marketplace form.
 Adults only (18+), with an already verified account email. The backend checks CPF format before a billable call and sends
 multipart data to `POST /v3/database-validation/`, explicitly selecting `bra_cpf`.
 In production the backend also retrieves the stored session and requires its

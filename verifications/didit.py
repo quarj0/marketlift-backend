@@ -136,8 +136,12 @@ class DiditClient:
             status,
         )
 
-    def check_details(self, *, cpf, name, birth_date, attempt_id):
+    def check_details(
+        self, *, cpf, name, birth_date, attempt_id, first_name="", last_name=""
+    ):
         first, _, last = name.partition(" ")
+        if first_name and last_name:
+            first, last = first_name, last_name
         fields = {
             "issuing_state": "BRA",
             "services": '["bra_cpf"]',
@@ -159,6 +163,8 @@ class DiditClient:
 
     def create_session(self, attempt):
         first, _, last = attempt.legal_name.partition(" ")
+        if attempt.first_name and attempt.last_name:
+            first, last = attempt.first_name, attempt.last_name
         return self._request(
             "POST",
             "/v3/session/",

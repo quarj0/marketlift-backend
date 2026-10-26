@@ -38,6 +38,18 @@ class VerificationMutation:
         try:
             from verifications.didit_services import available, submit_details
 
+            legal_name = input.legal_name or ""
+            if input.first_name is not None or input.last_name is not None:
+                if (
+                    not (input.first_name or "").strip()
+                    or not (input.last_name or "").strip()
+                ):
+                    raise ValidationError(
+                        "Enter your first name and last name (surname)."
+                    )
+                legal_name = " ".join(
+                    (input.first_name.strip(), input.last_name.strip())
+                )
             if available(seller):
                 if input.country_code not in (
                     None,
@@ -47,7 +59,9 @@ class VerificationMutation:
                 item = submit_details(
                     seller=seller,
                     cpf=input.identity_number or input.cpf or "",
-                    legal_name=input.legal_name,
+                    legal_name=legal_name,
+                    first_name=input.first_name,
+                    last_name=input.last_name,
                     birth_date=input.birth_date,
                     consent=input.consent,
                 )
@@ -58,7 +72,7 @@ class VerificationMutation:
                 identity_type=input.identity_type,
                 country_code=input.country_code,
                 cpf=input.cpf,
-                legal_name=input.legal_name,
+                legal_name=legal_name,
                 birth_date=input.birth_date,
                 document_type=input.document_type or "",
                 document_front_url=input.document_front_url or "",
