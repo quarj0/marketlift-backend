@@ -59,6 +59,17 @@ matching submitted identity data grants the badge. Overall approval alone is not
 enough. Inconclusive/partial results go to review. Temporary request failures
 allow a retry; at most three attempts per seller per tier per 24 hours are allowed.
 
+Standalone Sandbox checks return mock results without persisting a retrievable
+session, even with `save_api_request=true`. In explicitly non-production environments
+(`development`, `dev`, `staging`, `test`, `testing`), Tier 1 therefore checks the
+immediate response and marks its outcome `sandbox_standalone`; refresh retains
+that outcome without calling the session endpoint. Sandbox results are test data,
+not evidence of a real registry match. Identity mismatches still go to review.
+Old Sandbox attempts that already went to review after a session 404 need a scoped
+test-verification reset and resubmission; their original responses were not retained.
+Production continues to require the persisted live decision. Hosted Tier 2 sessions
+continue to use session retrieval in both modes.
+
 Only a masked CPF and keyed digest are stored, along with legal name, DOB,
 consent time, provider reference, safe check outcomes and audit records. The
 raw CPF is transmitted to Didit but is not saved or logged by this flow.

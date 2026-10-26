@@ -33,6 +33,18 @@ def available(seller):
     )
 
 
+def _sandbox_standalone():
+    # IS_PRODUCTION also enables staging's secure HTTP defaults. Only this
+    # explicit non-production allowlist may consume an unpersisted mock result.
+    return settings.DIDIT_ENVIRONMENT == "sandbox" and settings.MARKETLIFT_ENV in {
+        "development",
+        "dev",
+        "staging",
+        "test",
+        "testing",
+    }
+
+
 def require_didit(seller, *, payment=False):
     require_identity_verification_enabled()
     if not available(seller) or not configured(payment=payment):
@@ -376,7 +388,8 @@ def submit_details(*, seller, cpf, legal_name, birth_date, consent):
         and _identity_matches(report.get("screened_data"), item)
         and data.get("vendor_data") == str(item.id)
     )
-    if passed and settings.IS_PRODUCTION:
+    sandbox = _sandbox_standalone()
+    if passed and settings.IS_PRODUCTION and not sandbox:
         # The standalone response does not identify the application's mode.
         # Confirm it through the stored session before granting a live badge;
         # a sandbox key otherwise returns a synthetic full-match response.
@@ -405,9 +418,10 @@ def submit_details(*, seller, cpf, legal_name, birth_date, consent):
             else V.Status.REVIEW
         )
     )
-    return _finish(
-        item.id, status=status, checks={"details_match": passed}, reference=reference
-    )
+    checks = {"details_match": passed}
+    if sandbox:
+        checks["sandbox_standalone"] = True
+    return _finish(item.id, status=status, checks=checks, reference=reference)
 
 
 def start_payment_verification(*, seller, consent):
@@ -470,9 +484,28 @@ def refresh(item, *, for_admin=False):
         item = V.objects.select_for_update().get(pk=item.pk)
         if item.automated_checks.get("tier1_revoked"):
             return item
+        if item.tier == 1 and item.automated_checks.get("sandbox_standalone"):
+            if not _sandbox_standalone():
+                raise ValidationError(
+                    "This is a sandbox test result. Start a new verification in the current environment."
+                )
+            # Standalone sandbox request IDs are mock references, not saved
+            # hosted sessions. Retain the immediate response's checked outcome.
+            return item
         try:
             decision = DiditClient().decision(item.provider_reference)
         except DiditUnavailable as exc:
+            if (
+                item.tier == 1
+                and _sandbox_standalone()
+                and exc.reason == "session_missing"
+            ):
+                raise ValidationError(
+                    "Didit does not save sandbox seller-details checks as sessions (HTTP 404). "
+                    "Reset this dev test verification and submit it again to use the immediate test result."
+                    if for_admin
+                    else "This test verification cannot be refreshed. Contact support to reset it and try again."
+                ) from exc
             raise ValidationError(exc.admin_message if for_admin else str(exc)) from exc
         if (
             decision.get("session_id") != item.provider_reference

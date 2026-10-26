@@ -367,6 +367,9 @@ class DiditVerificationTests(TestCase):
         refresh(item)
         self.assertTrue(self.seller.payment_verified)
         first = V.objects.get(seller=self.seller, tier=1)
+        # Model a persisted/live Tier 1 session for this revocation test.
+        first.automated_checks.pop("sandbox_standalone", None)
+        first.save(update_fields=("automated_checks",))
         self.client_provider.decision.return_value = {
             "session_id": first.provider_reference,
             "vendor_data": str(first.id),
@@ -458,6 +461,48 @@ class DiditVerificationTests(TestCase):
         self.assertTrue(overview["detailsAvailable"])
         self.assertFalse(overview["paymentIdentityVerified"])
 
+    @override_settings(IS_PRODUCTION=True, MARKETLIFT_ENV="staging")
+    def test_staging_standalone_uses_immediate_result_without_session_lookup(self):
+        self.client_provider.decision.side_effect = DiditUnavailable(
+            reason="session_missing", http_status=404
+        )
+        item = self.details()
+        self.assertEqual(item.status, V.Status.VERIFIED)
+        self.assertTrue(item.automated_checks["sandbox_standalone"])
+        self.assertEqual(refresh(item).status, V.Status.VERIFIED)
+        self.client_provider.decision.assert_not_called()
+        with override_settings(MARKETLIFT_ENV="production", DIDIT_ENVIRONMENT="live"):
+            with self.assertRaisesMessage(ValidationError, "sandbox test result"):
+                refresh(item)
+
+    @override_settings(IS_PRODUCTION=True, MARKETLIFT_ENV="staging")
+    def test_staging_sandbox_mismatch_still_requires_review(self):
+        report = details_report()
+        report["screened_data"]["date_of_birth"] = "1990-01-01"
+        self.client_provider.check_details.side_effect = lambda **kw: {
+            "request_id": str(uuid4()),
+            "vendor_data": str(kw["attempt_id"]),
+            "database_validation": report,
+        }
+        item = self.details()
+        self.assertEqual(item.status, V.Status.REVIEW)
+        self.assertEqual(refresh(item).status, V.Status.REVIEW)
+        self.client_provider.decision.assert_not_called()
+        self.seller.refresh_from_db()
+        self.assertFalse(self.seller.verified)
+
+    def test_legacy_sandbox_missing_session_explains_reset(self):
+        item = self.details()
+        item.automated_checks.pop("sandbox_standalone")
+        item.save(update_fields=("automated_checks",))
+        self.client_provider.decision.side_effect = DiditUnavailable(
+            reason="session_missing", http_status=404
+        )
+        with self.assertRaisesMessage(
+            ValidationError, "Reset this dev test verification"
+        ):
+            refresh(item, for_admin=True)
+
     def test_staging_accepts_its_sandbox_without_weakening_production(self):
         from verifications.didit import configured
 
@@ -500,6 +545,7 @@ class DiditVerificationTests(TestCase):
             HTTP_X_TIMESTAMP=str(event["timestamp"]),
         )
 
+    @override_settings(DIDIT_ENVIRONMENT="live")
     def test_admin_refresh_gets_actionable_provider_error_but_seller_does_not(self):
         item = V.objects.create(
             seller=self.seller,
