@@ -269,6 +269,12 @@ def _finish(attempt_id, *, status, checks, reference=None):
         V.Status.REJECTED: "Verification could not be completed. Review your details and try again.",
         V.Status.PENDING: "Complete your secure verification, then refresh its status.",
     }[status]
+    if checks.get("sandbox_standalone"):
+        item.provider_result = (
+            "Sandbox test approved. No real identity check was performed."
+            if status == V.Status.VERIFIED
+            else "Sandbox test did not complete successfully. No real identity check was performed."
+        )
     if reference:
         item.provider_reference = reference
     item.decided_at = (
@@ -383,12 +389,22 @@ def submit_details(*, seller, cpf, legal_name, birth_date, consent):
         return _finish(
             item.id, status=V.Status.REVIEW, checks={"provider_response_valid": False}
         )
-    passed = (
-        details_passed(report)
-        and _identity_matches(report.get("screened_data"), item)
-        and data.get("vendor_data") == str(item.id)
-    )
     sandbox = _sandbox_standalone()
+    if sandbox:
+        # Didit returns a static mock in Sandbox, not applicant-specific registry
+        # evidence. Only use its declared test outcome in isolated test databases.
+        # Keep live per-field identity/correlation checks separate and unchanged.
+        passed = (
+            _approved(report)
+            and report.get("match_type") == "full_match"
+            and not report.get("errors")
+        )
+    else:
+        passed = (
+            details_passed(report)
+            and _identity_matches(report.get("screened_data"), item)
+            and data.get("vendor_data") == str(item.id)
+        )
     if passed and settings.IS_PRODUCTION and not sandbox:
         # The standalone response does not identify the application's mode.
         # Confirm it through the stored session before granting a live badge;
@@ -418,7 +434,7 @@ def submit_details(*, seller, cpf, legal_name, birth_date, consent):
             else V.Status.REVIEW
         )
     )
-    checks = {"details_match": passed}
+    checks = {"sandbox_mock_approved" if sandbox else "details_match": passed}
     if sandbox:
         checks["sandbox_standalone"] = True
     return _finish(item.id, status=status, checks=checks, reference=reference)

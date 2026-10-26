@@ -61,10 +61,14 @@ allow a retry; at most three attempts per seller per tier per 24 hours are allow
 
 Standalone Sandbox checks return mock results without persisting a retrievable
 session, even with `save_api_request=true`. In explicitly non-production environments
-(`development`, `dev`, `staging`, `test`, `testing`), Tier 1 therefore checks the
-immediate response and marks its outcome `sandbox_standalone`; refresh retains
-that outcome without calling the session endpoint. Sandbox results are test data,
-not evidence of a real registry match. Identity mismatches still go to review.
+(`development`, `dev`, `staging`, `test`, `testing`), Tier 1 therefore requires an
+immediate Approved/full_match mock with no warnings/errors and a valid request UUID.
+It marks the outcome `sandbox_mock_approved` and `sandbox_standalone`; refresh
+retains that outcome without calling the session endpoint. Static mock identity
+fields, per-field validations and vendor_data are not live identity evidence and
+are not required for this isolated test path. Sandbox results are explicitly
+labelled as test data, not evidence of a real registry match. Live identity and
+request-correlation checks remain strict and unchanged.
 Old Sandbox attempts that already went to review after a session 404 need a scoped
 test-verification reset and resubmission; their original responses were not retained.
 Production continues to require the persisted live decision. Hosted Tier 2 sessions

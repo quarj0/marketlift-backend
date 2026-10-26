@@ -55,7 +55,7 @@ def details_report():
     DIDIT_API_KEY="test-only",
     DIDIT_WEBHOOK_SECRET="test-webhook-secret",
     DIDIT_TIER2_WORKFLOW_ID="workflow-test",
-    DIDIT_ENVIRONMENT="sandbox",
+    DIDIT_ENVIRONMENT="live",
     IS_PRODUCTION=False,
     MARKETLIFT_IDENTITY_VERIFICATION_PROVIDER="didit",
     ALLOWED_HOSTS=["testserver"],
@@ -192,6 +192,7 @@ class DiditVerificationTests(TestCase):
             start_payment_verification(seller=self.seller, consent=False)
         self.client_provider.create_session.assert_not_called()
 
+    @override_settings(DIDIT_ENVIRONMENT="sandbox")
     def test_signed_approved_session_grants_tier2_and_replays_are_idempotent(self):
         item = self.payment_attempt()
         self.client_provider.decision.return_value = self.decision(item)
@@ -210,6 +211,7 @@ class DiditVerificationTests(TestCase):
         self.assertEqual(self.client_provider.decision.call_count, 1)
         self.assertTrue(self.seller.payment_verified)
 
+    @override_settings(DIDIT_ENVIRONMENT="sandbox")
     def test_webhook_approval_requires_evidence_and_current_expiry_revokes_payment(
         self,
     ):
@@ -461,7 +463,9 @@ class DiditVerificationTests(TestCase):
         self.assertTrue(overview["detailsAvailable"])
         self.assertFalse(overview["paymentIdentityVerified"])
 
-    @override_settings(IS_PRODUCTION=True, MARKETLIFT_ENV="staging")
+    @override_settings(
+        IS_PRODUCTION=True, MARKETLIFT_ENV="staging", DIDIT_ENVIRONMENT="sandbox"
+    )
     def test_staging_standalone_uses_immediate_result_without_session_lookup(self):
         self.client_provider.decision.side_effect = DiditUnavailable(
             reason="session_missing", http_status=404
@@ -475,22 +479,48 @@ class DiditVerificationTests(TestCase):
             with self.assertRaisesMessage(ValidationError, "sandbox test result"):
                 refresh(item)
 
-    @override_settings(IS_PRODUCTION=True, MARKETLIFT_ENV="staging")
-    def test_staging_sandbox_mismatch_still_requires_review(self):
-        report = details_report()
-        report["screened_data"]["date_of_birth"] = "1990-01-01"
+    @override_settings(
+        IS_PRODUCTION=True, MARKETLIFT_ENV="staging", DIDIT_ENVIRONMENT="sandbox"
+    )
+    def test_staging_sandbox_static_response_is_a_test_not_identity_evidence(self):
+        report = {"status": "Approved", "match_type": "full_match", "match_score": 100}
         self.client_provider.check_details.side_effect = lambda **kw: {
             "request_id": str(uuid4()),
-            "vendor_data": str(kw["attempt_id"]),
             "database_validation": report,
         }
         item = self.details()
-        self.assertEqual(item.status, V.Status.REVIEW)
-        self.assertEqual(refresh(item).status, V.Status.REVIEW)
+        self.assertEqual(item.status, V.Status.VERIFIED)
+        self.assertEqual(refresh(item).status, V.Status.VERIFIED)
+        self.assertTrue(item.automated_checks["sandbox_mock_approved"])
+        self.assertNotIn("details_match", item.automated_checks)
+        self.assertIn("No real identity check", item.provider_result)
         self.client_provider.decision.assert_not_called()
-        self.seller.refresh_from_db()
-        self.assertFalse(self.seller.verified)
 
+    @override_settings(DIDIT_ENVIRONMENT="sandbox")
+    def test_sandbox_bad_outcomes_are_not_approved(self):
+        for changes in (
+            {"status": "Declined"},
+            {"status": "In Review"},
+            {"match_type": "partial_match"},
+            {"warnings": ["test warning"]},
+            {"errors": [{"code": "provider_unavailable"}]},
+        ):
+            with self.subTest(changes=changes):
+                self.client_provider.check_details.side_effect = lambda **kw: {
+                    "request_id": str(uuid4()),
+                    "database_validation": {
+                        "status": "Approved",
+                        "match_type": "full_match",
+                        **changes,
+                    },
+                }
+                item = self.details()
+                self.assertNotEqual(item.status, V.Status.VERIFIED)
+                self.assertFalse(item.automated_checks["sandbox_mock_approved"])
+                item.delete()
+        self.client_provider.decision.assert_not_called()
+
+    @override_settings(DIDIT_ENVIRONMENT="sandbox")
     def test_legacy_sandbox_missing_session_explains_reset(self):
         item = self.details()
         item.automated_checks.pop("sandbox_standalone")
