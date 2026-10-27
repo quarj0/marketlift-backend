@@ -184,3 +184,69 @@ class SettingsDeliveryIntegrationTests(TestCase):
         )
         self.assertEqual(_deliver_notification_email_once(str(msg.pk)), "preference-disabled")
         self.assertEqual(len(mail.outbox), 0)
+    def test_marketing_admin_mutations_cannot_be_called_with_marketplace_session(self):
+        user = self.user("malicious-client", marketing=True)
+        self.client.force_login(user)
+        for operation in [
+            "query { adminMarketingAudienceCount }",
+            'mutation { createMarketingCampaign(subject:"New features",body:"Important marketing update") { id } }',
+        ]:
+            result = self.client.post(
+                "/graphql/",
+                {"query": operation},
+                content_type="application/json",
+                HTTP_ORIGIN="https://dev.marketlift.com.br",
+            ).json()
+            self.assertIn("errors", result)
+            self.assertEqual(MarketingCampaign.objects.count(), 0)
+
+    def test_campaign_queue_refuses_missing_resend_credentials(self):
+        admin = self.user("no-mail-configuration")
+        campaign = create_campaign(
+            actor=admin, subject="Marketlift news",
+            body="An important announcement from Marketlift.",
+        )
+        from django.core.exceptions import ValidationError
+        with override_settings(ANYMAIL={"RESEND_API_KEY": ""}):
+            with self.assertRaises(ValidationError):
+                queue_campaign(actor=admin, campaign_id=campaign.pk)
+        campaign.refresh_from_db()
+        self.assertEqual(campaign.status, MarketingCampaign.Status.DRAFT)
+
+    def test_recommendation_sweep_can_initialize_missing_settings(self):
+        from notifications.recommendations import generate_due_recommendations
+        buyer = User.objects.create_user(
+            email="sweep-user@example.com",
+            full_name="Sweep", password="test-pass",
+            email_verified_at=timezone.now(), country_code="BR",
+        )
+        owner = self.user("sweep-owner")
+        category = Category.objects.create(slug="recommend-sweep", name="Devices")
+        saved = self.listing(owner, category, title="Saved accessory")
+        Listing.objects.create(
+            seller=saved.seller, category=category,
+            title="A different device", description="New",
+            city="Sao Paulo", state="SP", state_code="SP",
+            status=Listing.Status.PUBLISHED, country_code="BR",
+            published_at=timezone.now(),
+        )
+        SavedListing.objects.create(user=buyer, listing=saved)
+        self.assertFalse(AccountSettings.objects.filter(user=buyer).exists())
+        self.assertEqual(generate_due_recommendations(batch_size=100), 1)
+        self.assertIsNotNone(buyer.settings.recommendations_checked_at)
+        self.assertEqual(Notification.objects.filter(user=buyer, notification_type="recommendation").count(), 1)
+
+    def test_recommendations_never_suggest_other_market_listings(self):
+        buyer = self.user("brazil-buyer")
+        owner = self.user("ghana-owner")
+        category = Category.objects.create(slug="recommend-country", name="Gadgets")
+        saved = self.listing(owner, category)
+        SavedListing.objects.create(user=buyer, listing=saved)
+        Listing.objects.create(
+            seller=saved.seller, category=category, title="Ghana only item",
+            description="New", city="Accra", state="Greater Accra", state_code="GA",
+            status=Listing.Status.PUBLISHED, country_code="GH",
+            published_at=timezone.now(),
+        )
+        self.assertIsNone(recommend_for_user(user=buyer))
+        self.assertEqual(RecommendationHistory.objects.filter(user=buyer).count(), 0)
