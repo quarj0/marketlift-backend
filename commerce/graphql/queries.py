@@ -38,6 +38,7 @@ from .mappers import (
     wallet_to_type,
 )
 from .types import (
+    SellerPayoutSetupOptionsType,
     AdminCommerceSummaryType,
     CategoryCommercePolicyType,
     CheckoutQuoteType,
@@ -265,6 +266,19 @@ class CommerceQuery:
     def my_seller_wallet(self, info: strawberry.Info) -> SellerWalletType:
         seller = require_seller(info)
         return wallet_to_type(seller_wallet(seller))
+
+    @strawberry.field
+    def my_seller_payout_setup_options(
+        self, info: strawberry.Info
+    ) -> SellerPayoutSetupOptionsType:
+        seller = require_seller(info)
+        options = get_seller_payout_adapter(country_code=seller.country_code).options
+        return SellerPayoutSetupOptionsType(
+            provider=options.provider,
+            payout_methods=list(options.payout_methods),
+            onboarding_type=options.onboarding_type,
+            requires_provider_verification=options.requires_provider_verification,
+        )
 
     @strawberry.field
     def my_seller_payment_account(
