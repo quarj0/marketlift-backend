@@ -147,6 +147,11 @@ def activate_seller_payments(
 ) -> SellerPaymentAccount:
     """Create or resume the seller's Stripe-hosted Connect onboarding."""
     require_stripe_commerce_ready()
+    # The seller has already completed Marketlift/Didit Tier 2. Stripe may
+    # independently require its own financial-compliance checks, but we must
+    # never initiate payment onboarding without valid Marketlift verification.
+    if not seller.payment_verified:
+        raise ValidationError("Complete Marketlift Tier 2 identity verification before enabling payouts.")
     if seller.country_code != "BR":
         raise ValidationError(
             "Stripe Connect seller payouts are currently enabled for Brazil only."
