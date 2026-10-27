@@ -263,12 +263,10 @@ def configure_listing_commerce(
 def activate_seller_payments(
     *, seller, recipient_payload: dict, payout_method: str
 ) -> SellerPaymentAccount:
-    from .stripe_runtime import activate_seller_payments as stripe_activate_seller_payments
+    from .seller_payouts import get_seller_payout_adapter
 
-    return stripe_activate_seller_payments(
-        seller=seller,
-        recipient_payload=recipient_payload,
-        payout_method=payout_method,
+    return get_seller_payout_adapter(country_code=seller.country_code).activate(
+        seller=seller, recipient_payload=recipient_payload, payout_method=payout_method
     )
 
 def _snapshot_listing(listing: Listing) -> dict:
