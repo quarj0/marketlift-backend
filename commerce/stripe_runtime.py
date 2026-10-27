@@ -214,7 +214,7 @@ def activate_seller_payments(
         # Version the changed capability payload so a cached rejection of the
         # old recipient-only request cannot conflict with the corrected request.
         # Manual retries of this payload still reuse one stable key per seller.
-        idempotency_key=f"stripe-connect-account:merchant-recipient-v1:{seller.id}",
+        idempotency_key=f"stripe-connect-account:recipient-only-v2:{seller.id}",
     )
     recipient_id = str(result.get("id") or "").strip()
     if not recipient_id:
