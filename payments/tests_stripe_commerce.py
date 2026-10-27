@@ -3,6 +3,7 @@ from decimal import Decimal
 from unittest.mock import Mock, patch
 
 from django.contrib.auth import get_user_model
+from django.core.exceptions import ValidationError
 from django.test import TestCase, override_settings
 from django.utils import timezone
 
@@ -359,6 +360,16 @@ class StripeCommerceTests(TestCase):
         )
         provider = Mock()
         provider.code = "stripe"
+        provider.get_recipient.return_value = {
+            "configuration": {
+                "recipient": {
+                    "capabilities": {
+                        "stripe_balance": {"stripe_transfers": {"status": "active"}}
+                    }
+                }
+            },
+            "requirements": {"summary": {"minimum_deadline": {"status": "none"}}},
+        }
         provider.create_transfer.side_effect = CommerceProviderError(
             "destination is not ready",
             retryable=False,
@@ -373,6 +384,30 @@ class StripeCommerceTests(TestCase):
         self.assertEqual(settlement.status, Settlement.Status.AVAILABLE)
         self.assertEqual(settlement.payout_idempotency_key, "")
         self.assertIsNone(settlement.payout_requested_at)
+
+    def test_withdrawal_refreshes_restricted_stripe_account_before_transfer(self):
+        account = self._activate_with_stripe_webhook()
+        self.assertEqual(account.status, SellerPaymentAccount.Status.ACTIVE)
+        provider = Mock()
+        provider.code = "stripe"
+        provider.get_recipient.return_value = {
+            "configuration": {
+                "recipient": {
+                    "capabilities": {
+                        "stripe_balance": {"stripe_transfers": {"status": "restricted"}}
+                    }
+                }
+            },
+            "requirements": {"summary": {"minimum_deadline": {"status": "past_due"}}},
+        }
+        with patch("commerce.stripe_runtime.get_commerce_provider", return_value=provider):
+            with self.assertRaises(ValidationError):
+                withdraw_available_balance(seller=self.seller)
+        account.refresh_from_db()
+        self.assertEqual(account.status, SellerPaymentAccount.Status.RESTRICTED)
+        self.assertFalse(account.payouts_enabled)
+        provider.get_recipient.assert_called_once_with(account.provider_recipient_id)
+        provider.create_transfer.assert_not_called()
 
     def test_release_transfers_only_available_settlements_to_connected_account(self):
         self._activate_with_stripe_webhook()
@@ -406,6 +441,16 @@ class StripeCommerceTests(TestCase):
 
         provider = Mock()
         provider.code = "stripe"
+        provider.get_recipient.return_value = {
+            "configuration": {
+                "recipient": {
+                    "capabilities": {
+                        "stripe_balance": {"stripe_transfers": {"status": "active"}}
+                    }
+                }
+            },
+            "requirements": {"summary": {"minimum_deadline": {"status": "none"}}},
+        }
         provider.create_transfer.return_value = {
             "id": "tr_marketlift",
             "status": "succeeded",
