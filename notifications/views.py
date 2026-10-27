@@ -1,6 +1,5 @@
 """Public signed marketing opt-out; GET confirms, POST makes the change."""
 from django.http import HttpResponse
-from django.utils.html import format_html
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_http_methods
 
@@ -22,8 +21,7 @@ def marketing_unsubscribe(request, token: str):
         )
     else:
         response = HttpResponse(
-            format_html(
-                "<!doctype html><html lang='en'><head>"
+            "<!doctype html><html lang='en'><head>"
                 "<meta name='viewport' content='width=device-width,initial-scale=1'>"
                 "<title>Unsubscribe from Marketlift</title></head>"
                 "<body style='font:16px system-ui;max-width:38rem;margin:3rem auto;padding:1rem'>"
@@ -31,8 +29,7 @@ def marketing_unsubscribe(request, token: str):
                 "<p>You can enable them again later in your account settings.</p>"
                 "<form method='post'><button type='submit' "
                 "style='padding:0.8rem 1.2rem'>Unsubscribe</button></form>"
-                "</body></html>"
-            ),
+                "</body></html>",
             content_type="text/html; charset=utf-8",
         )
     response["Cache-Control"] = "no-store"
