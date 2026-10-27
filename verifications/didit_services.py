@@ -267,16 +267,13 @@ def _finish(attempt_id, *, status, checks, reference=None):
     seller = SellerProfile.objects.select_for_update().get(pk=seller_id)
     item = V.objects.select_for_update().get(pk=attempt_id)
     previous = item.status
+    # A Didit face/document match must NOT be represented as an NIA
+    # biometric registry result. Hold Ghana in review pending an authorized
+    # source-of-truth integration. This includes Didit's synthetic sandbox.
+    if status == V.Status.VERIFIED and item.identity_country_code == "GH":
+        checks["nia_authoritative_biometric_match"] = False
+        status = V.Status.REVIEW
     if status == V.Status.VERIFIED:
-        # Ghana Card OCR + facial matching is NOT an authoritative NIA IVSP
-        # biometric verification. Ghanaian live results require that source.
-        # Never issue a verified/payment-verified badge without it.
-        if (
-            item.identity_country_code == "GH"
-            and not _sandbox_mode()
-        ):
-            checks["nia_authoritative_biometric_match"] = False
-            status = V.Status.REVIEW
         if seller.is_suspended:
             status = V.Status.REVIEW
         elif (
