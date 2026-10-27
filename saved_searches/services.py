@@ -185,7 +185,7 @@ def process_saved_search(saved_search, *, now=None):
         count = len(new)
         create_notification(
             user=saved_search.user,
-            notification_type="listing",
+            notification_type="saved_search",
             title="New listings match your saved search",
             body=(
                 first.title
