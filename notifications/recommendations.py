@@ -5,6 +5,7 @@ outside Marketlift, sponsored placements, or automatic marketing consent.
 """
 from datetime import timedelta
 
+from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.db import transaction
 from django.db.models import Exists, F, OuterRef, Q
@@ -89,6 +90,8 @@ def recommend_for_user(*, user, now=None):
 def generate_due_recommendations(*, batch_size=100, now=None):
     """Fair rolling sweep; users with no matches are retried next week."""
     now = now or timezone.now()
+    if not getattr(settings, "MARKETLIFT_RECOMMENDATIONS_ENABLED", False):
+        return 0
     # EXISTS avoids the saved x viewed join explosion for active shoppers.
     eligible = (
         get_user_model().objects.filter(
