@@ -41,6 +41,11 @@ class StripeSellerPayoutAdapter:
     )
 
     def activate(self, *, seller, recipient_payload: dict, payout_method: str) -> SellerPaymentAccount:
+        # Marketlift already verifies identity using Didit Tier 2. Never create a
+        # provider account for someone whose Tier 2 grant is not currently valid.
+        # Provider-specific KYC is separate and must still be satisfied if due.
+        if not seller.payment_verified:
+            raise ValidationError("Complete Marketlift Tier 2 identity verification before enabling payouts.")
         if payout_method not in self.options.payout_methods:
             raise ValidationError({"payoutMethod": "This payout method is not supported for Stripe Connect."})
         from .stripe_runtime import activate_seller_payments
