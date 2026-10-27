@@ -37,7 +37,7 @@ class StripeCommerceTests(TestCase):
         account = activate_seller_payments(seller=self.seller)
         self.assertEqual(account.provider_recipient_id, "acct_retry")
         keys = [call.kwargs["idempotency_key"] for call in provider.create_recipient.call_args_list]
-        self.assertEqual(keys, [f"stripe-connect-account:merchant-recipient-v1:{self.seller.id}"] * 2)
+        self.assertEqual(keys, [f"stripe-connect-account:recipient-only-v2:{self.seller.id}"] * 2)
 
     def setUp(self):
         User = get_user_model()
