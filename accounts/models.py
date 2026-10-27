@@ -149,6 +149,7 @@ class AccountSettings(UUIDTimeStampedModel):
     email_messages = models.BooleanField(default=True)
     email_listing_updates = models.BooleanField(default=True)
     email_recommendations = models.BooleanField(default=True)
+    recommendations_checked_at = models.DateTimeField(null=True, blank=True)
     push_messages = models.BooleanField(default=True)
     push_listing_updates = models.BooleanField(default=True)
     marketing_emails = models.BooleanField(default=False)
