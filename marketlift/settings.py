@@ -676,6 +676,14 @@ CELERY_BEAT_SCHEDULE.update(
             "task": "saved_searches.tasks.process_saved_search_alerts",
             "schedule": 900.0,
         },
+        "personalized-recommendation-digests": {
+            "task": "notifications.tasks.generate_due_recommendation_emails",
+            "schedule": 3600.0,
+        },
+        "marketing-campaign-dispatch-recovery": {
+            "task": "notifications.tasks.recover_queued_marketing_campaigns",
+            "schedule": 60.0,
+        },
         "notification-email-delivery": {
             "task": "notifications.tasks.deliver_pending_notification_emails",
             "schedule": 60.0,
