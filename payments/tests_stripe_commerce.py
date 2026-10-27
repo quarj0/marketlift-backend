@@ -23,6 +23,22 @@ from sellers.models import SellerProfile
 
 @override_settings(MARKETLIFT_COMMERCE_ENABLED=True, STRIPE_SECRET_KEY="sk_test_stub", STRIPE_WEBHOOK_SECRET="whsec_stub", STRIPE_CONNECT_WEBHOOK_SECRET="whsec_connect_stub")
 class StripeCommerceTests(TestCase):
+    @patch("commerce.stripe_runtime.get_commerce_provider")
+    def test_corrected_account_request_reuses_versioned_key_after_link_failure(self, factory):
+        provider = factory.return_value
+        provider.code = "stripe"
+        provider.create_recipient.return_value = {"id": "acct_retry"}
+        provider.create_kyc_link.side_effect = [
+            CommerceProviderError("simulated timeout"),
+            {"url": "https://connect.stripe.com/setup/test"},
+        ]
+        with self.assertRaises(CommerceProviderError):
+            activate_seller_payments(seller=self.seller)
+        account = activate_seller_payments(seller=self.seller)
+        self.assertEqual(account.provider_recipient_id, "acct_retry")
+        keys = [call.kwargs["idempotency_key"] for call in provider.create_recipient.call_args_list]
+        self.assertEqual(keys, [f"stripe-connect-account:merchant-recipient-v1:{self.seller.id}"] * 2)
+
     def setUp(self):
         User = get_user_model()
         self.seller_user = User.objects.create_user(
@@ -520,7 +536,12 @@ class StripeProviderSdkTests(TestCase):
                 "stripe_balance"
             ]["stripe_transfers"]["requested"]
         )
+        self.assertTrue(params["configuration"]["merchant"]["capabilities"]["card_payments"]["requested"])
         self.assertEqual(options["idempotency_key"], "seller-account:test")
+        stripe_client.v2.core.account_links.create.return_value = {"url": "https://connect.stripe.com/setup/test"}
+        provider.create_kyc_link(result["id"])
+        onboarding = stripe_client.v2.core.account_links.create.call_args.args[0]
+        self.assertEqual(onboarding["use_case"]["account_onboarding"]["configurations"], ["merchant", "recipient"])
 
     @patch("commerce.providers.stripe.StripeClient")
     def test_checkout_keeps_seller_transfer_out_of_initial_charge(

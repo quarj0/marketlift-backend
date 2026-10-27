@@ -36,6 +36,15 @@ activation.
 
 ## Release verification
 
+Connected accounts request both `configuration.merchant.capabilities.card_payments`
+and `configuration.recipient.capabilities.stripe_balance.stripe_transfers`.
+Requesting transfers alone returns `capability_not_available_without_other_capability`
+for this setup. Hosted onboarding collects requirements for both configurations.
+The account-creation idempotency key includes a capability-payload version, so
+manual retries reuse the corrected request without reusing the rejected old body.
+Existing mapped accounts are resumed. Buyer charges remain on the platform and
+seller transfers still wait for the existing protected settlement workflow.
+
 Seller payment activation uses a 30-second browser deadline. Its Accounts v2
 create/retrieve and Account Link calls use a separate SDK client with 3-second
 connect and 6-second read timeouts and no automatic network retries. Account

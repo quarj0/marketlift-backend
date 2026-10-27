@@ -38,9 +38,10 @@ class StripeCommerceProvider(CommerceProvider):
     the matching Stripe API version automatically, so Marketlift deliberately
     does not set Stripe-Version itself.
 
-    Connected sellers use Accounts v2 with the recipient configuration because
-    Marketlift is the merchant of record for the buyer charge. Buyer payments are
-    created on the platform, then the seller share is transferred only after the
+    Connected sellers use Accounts v2 with recipient and merchant capabilities;
+    Stripe requires card_payments alongside stripe_transfers for this setup.
+    Buyer payments are created on the platform, then the seller share is
+    transferred only after the
     Marketlift delivery/buyer-protection workflow releases the settlement.
     """
 
@@ -151,6 +152,11 @@ class StripeCommerceProvider(CommerceProvider):
                 },
             },
             "configuration": {
+                "merchant": {
+                    "capabilities": {
+                        "card_payments": {"requested": True},
+                    },
+                },
                 "recipient": {
                     "capabilities": {
                         "stripe_balance": {
@@ -177,6 +183,7 @@ class StripeCommerceProvider(CommerceProvider):
             {
                 "include": [
                     "configuration.recipient",
+                    "configuration.merchant",
                     "requirements",
                 ],
             },
@@ -197,7 +204,7 @@ class StripeCommerceProvider(CommerceProvider):
                 "use_case": {
                     "type": "account_onboarding",
                     "account_onboarding": {
-                        "configurations": ["recipient"],
+                        "configurations": ["merchant", "recipient"],
                         "refresh_url": (
                             f"{frontend_url}/selling/payments?stripe=refresh"
                         ),
