@@ -10,6 +10,7 @@ from django.utils import timezone
 from django.urls import reverse
 
 from accounts.models import AccountSettings, User
+from accounts.services import get_account_settings
 from audit.services import record_audit_event
 
 from .models import MarketingCampaign, MarketingCampaignRecipient
@@ -49,7 +50,7 @@ def unsubscribe_user(token: str) -> bool:
         user = User.objects.get(pk=payload["u"])
     except (signing.BadSignature, KeyError, TypeError, ValueError, User.DoesNotExist):
         return False
-    account, _ = AccountSettings.objects.get_or_create(user=user)
+    account = get_account_settings(user)
     if account.marketing_emails:
         account.marketing_emails = False
         account.save(update_fields=("marketing_emails", "updated_at"))
