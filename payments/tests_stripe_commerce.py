@@ -411,6 +411,75 @@ class StripeCommerceTests(TestCase):
     MARKETLIFT_FRONTEND_URL="https://marketlift.example",
 )
 class StripeProviderSdkTests(TestCase):
+    @patch("requests.Session.request")
+    def test_real_onboarding_sdk_timeout_is_retryable_without_hidden_retries(self, request):
+        import requests
+        from commerce.providers.stripe import StripeCommerceProvider
+
+        request.side_effect = requests.exceptions.Timeout("simulated transport timeout")
+        provider = StripeCommerceProvider()
+        with self.assertRaises(CommerceProviderError) as raised:
+            provider.create_recipient(
+                payload={"email": "seller@example.invalid"},
+                idempotency_key="stable-seller-account-key",
+            )
+        self.assertTrue(raised.exception.retryable)
+        self.assertEqual(request.call_count, 1)
+        self.assertEqual(request.call_args.kwargs["timeout"], (3.0, 6.0))
+        self.assertEqual(request.call_args.kwargs["headers"]["Idempotency-Key"], "stable-seller-account-key")
+
+    @patch("commerce.providers.stripe.StripeClient")
+    def test_onboarding_uses_bounded_requests_without_automatic_retries(self, factory):
+        from commerce.providers.stripe import StripeCommerceProvider
+
+        main, interactive = Mock(), Mock()
+        factory.side_effect = [main, interactive]
+        interactive.v2.core.accounts.create.return_value = {"id": "acct_test"}
+        interactive.v2.core.account_links.create.return_value = {
+            "url": "https://connect.stripe.com/setup/test"
+        }
+        provider = StripeCommerceProvider()
+        provider.create_recipient(
+            payload={"email": "seller@example.invalid"},
+            idempotency_key="seller-stable-key",
+        )
+        provider.create_kyc_link("acct_test")
+        interactive_options = factory.call_args_list[1].kwargs
+        self.assertEqual(interactive_options["max_network_retries"], 0)
+        self.assertEqual(interactive_options["http_client"]._timeout, (3.0, 6.0))
+        main.v2.core.accounts.create.assert_not_called()
+        self.assertEqual(
+            interactive.v2.core.accounts.create.call_args.args[1]["idempotency_key"],
+            "seller-stable-key",
+        )
+
+    @patch("commerce.providers.stripe.StripeClient")
+    def test_onboarding_failure_logs_only_safe_operation_and_status(self, factory):
+        import stripe
+        from commerce.providers.stripe import StripeCommerceProvider
+
+        factory.return_value.v2.core.accounts.create.side_effect = (
+            stripe.InvalidRequestError(
+                "private applicant details",
+                "identity",
+                code="account_invalid",
+                http_status=400,
+            )
+        )
+        provider = StripeCommerceProvider()
+        with self.assertLogs("commerce.providers.stripe", level="WARNING") as logs:
+            with self.assertRaises(CommerceProviderError):
+                provider.create_recipient(
+                    payload={"email": "seller@example.invalid"},
+                    idempotency_key="stable",
+                )
+        output = " ".join(logs.output)
+        self.assertIn("operation=create_account", output)
+        self.assertIn("http_status=400", output)
+        self.assertIn("code=account_invalid", output)
+        self.assertNotIn("private applicant", output)
+        self.assertNotIn("seller@example", output)
+
     @patch("commerce.providers.stripe.StripeClient")
     def test_accounts_v2_creation_uses_recipient_configuration_without_legacy_type(
         self,

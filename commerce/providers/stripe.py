@@ -1,12 +1,16 @@
 from __future__ import annotations
 
+import logging
 import os
+import re
 
 import stripe
 from django.conf import settings
 from stripe import StripeClient
 
 from .base import CommerceProvider, CommerceProviderError
+
+logger = logging.getLogger(__name__)
 
 
 def _stripe_object_to_dict(value) -> dict:
@@ -64,8 +68,16 @@ class StripeCommerceProvider(CommerceProvider):
             self.secret_key,
             max_network_retries=2,
         )
+        # Interactive onboarding can make two sequential requests. Keep its
+        # network budget below the browser's 30s activation deadline. Retrying
+        # account creation uses the existing stable seller idempotency key.
+        self.onboarding_client = StripeClient(
+            self.secret_key,
+            max_network_retries=0,
+            http_client=stripe.RequestsClient(timeout=(3.0, 6.0)),
+        )
 
-    def _call(self, operation, *args, **kwargs) -> dict:
+    def _call(self, operation, *args, operation_name="request", **kwargs) -> dict:
         """Execute a Stripe SDK call and normalize provider errors."""
         try:
             return _stripe_object_to_dict(operation(*args, **kwargs))
@@ -75,6 +87,20 @@ class StripeCommerceProvider(CommerceProvider):
                 status_code is None
                 or status_code >= 500
                 or status_code in {408, 409, 429}
+            )
+            code = getattr(exc, "code", None)
+            safe_code = (
+                code
+                if isinstance(code, str) and re.fullmatch(r"[a-zA-Z0-9_]{1,80}", code)
+                else "unknown"
+            )
+            # No keys, account IDs, payloads or raw provider error messages.
+            logger.warning(
+                "Stripe request failed operation=%s http_status=%s code=%s retryable=%s",
+                operation_name,
+                status_code,
+                safe_code,
+                retryable,
             )
             message = (
                 getattr(exc, "user_message", None)
@@ -137,15 +163,16 @@ class StripeCommerceProvider(CommerceProvider):
             },
         }
         return self._call(
-            self.stripe_client.v2.core.accounts.create,
+            self.onboarding_client.v2.core.accounts.create,
             params,
             {"idempotency_key": idempotency_key},
+            operation_name="create_account",
         )
 
     def get_recipient(self, recipient_id: str) -> dict:
         """Fetch live onboarding/capability status directly from Stripe."""
         return self._call(
-            self.stripe_client.v2.core.accounts.retrieve,
+            self.onboarding_client.v2.core.accounts.retrieve,
             recipient_id,
             {
                 "include": [
@@ -153,6 +180,7 @@ class StripeCommerceProvider(CommerceProvider):
                     "requirements",
                 ],
             },
+            operation_name="retrieve_account",
         )
 
     def create_kyc_link(self, recipient_id: str) -> dict:
@@ -163,7 +191,7 @@ class StripeCommerceProvider(CommerceProvider):
             "http://localhost:3001",
         ).rstrip("/")
         return self._call(
-            self.stripe_client.v2.core.account_links.create,
+            self.onboarding_client.v2.core.account_links.create,
             {
                 "account": recipient_id,
                 "use_case": {
@@ -180,6 +208,7 @@ class StripeCommerceProvider(CommerceProvider):
                     },
                 },
             },
+            operation_name="create_account_link",
         )
 
     def create_customer(self, *, payload: dict, idempotency_key: str) -> dict:
@@ -234,9 +263,7 @@ class StripeCommerceProvider(CommerceProvider):
             amount = int(item.get("amount") or item.get("unit_amount") or 0)
             quantity = int(item.get("quantity") or 1)
             name = str(
-                item.get("description")
-                or item.get("name")
-                or "Marketlift item"
+                item.get("description") or item.get("name") or "Marketlift item"
             )[:255]
             if amount <= 0 or quantity <= 0:
                 raise CommerceProviderError(
@@ -278,9 +305,7 @@ class StripeCommerceProvider(CommerceProvider):
             "mode": "payment",
             "success_url": payload.get("success_url"),
             "cancel_url": payload.get("cancel_url"),
-            "client_reference_id": (
-                payload.get("code") or payload.get("reference")
-            ),
+            "client_reference_id": (payload.get("code") or payload.get("reference")),
             "customer_email": payload.get("buyer_email"),
             "payment_method_types": [method],
             "line_items": line_items,

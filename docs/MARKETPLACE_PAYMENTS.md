@@ -36,6 +36,19 @@ activation.
 
 ## Release verification
 
+Seller payment activation uses a 30-second browser deadline. Its Accounts v2
+create/retrieve and Account Link calls use a separate SDK client with 3-second
+connect and 6-second read timeouts and no automatic network retries. Account
+creation retains the seller-scoped idempotency key for a manual retry. Other
+commerce requests retain their existing SDK retry policy.
+
+For activation failures, backend logs record `Stripe request failed` with the
+operation (`create_account`, `retrieve_account`, `create_account_link`), HTTP status,
+sanitized provider error code and retryable flag. Payloads, keys, account IDs and
+raw provider error messages are excluded from these diagnostic entries. A Django
+`CancelledError` alone does not identify a provider failure; correlate it with
+these entries or the provider's API request logs in the matching test/live mode.
+
 Deploy the backend before the frontend because the frontend requests the new
 `sellerCheckoutEnabled` GraphQL field. This change requires no database migration.
 Explicit existing category policies remain authoritative; an intentional disabled
