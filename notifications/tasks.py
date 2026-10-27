@@ -305,3 +305,35 @@ def deliver_web_push_delivery(self, delivery_id: str):
         updated_at=now,
     )
     return "sent"
+
+
+@shared_task
+def generate_due_recommendation_emails() -> int:
+    """Hourly sweep; a customer receives at most one recommendation per week."""
+    from .recommendations import generate_due_recommendations
+    return generate_due_recommendations(batch_size=100)
+
+
+@shared_task
+def process_marketing_campaign_batch(campaign_id: str) -> int:
+    from .marketing import dispatch_campaign_batch
+    return dispatch_campaign_batch(campaign_id)
+
+
+@shared_task
+def recover_queued_marketing_campaigns() -> int:
+    """Run each minute so an unavailable broker cannot strand a campaign."""
+    from .models import MarketingCampaign
+
+    queued = list(
+        MarketingCampaign.objects.filter(
+            status__in=[
+                MarketingCampaign.Status.QUEUED,
+                MarketingCampaign.Status.DISPATCHING,
+            ],
+        ).order_by("queued_at").values_list("pk", flat=True)[:10]
+    )
+    for campaign_id in queued:
+        from .marketing import dispatch_campaign_batch
+        dispatch_campaign_batch(campaign_id)
+    return len(queued)
