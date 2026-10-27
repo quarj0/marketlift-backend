@@ -1,6 +1,7 @@
 from celery import shared_task
 from django.conf import settings
-from django.core.mail import send_mail
+from django.core.mail import EmailMessage, send_mail
+from django.core.exceptions import ObjectDoesNotExist
 from django.db import transaction
 from django.utils import timezone
 
@@ -19,8 +20,11 @@ def _email_enabled(item):
             pass
     try:
         s = item.user.settings
-    except Exception:
-        return True
+    except ObjectDoesNotExist:
+        # Marketing requires explicit opt-in; no settings row means no consent.
+        return item.notification_type != "marketing"
+    if item.notification_type == "marketing" and item.user.email_verified_at is None:
+        return False
     if item.notification_type == "message":
         return s.email_messages
     if item.notification_type in {"listing", "moderation", "seller"}:
@@ -89,13 +93,32 @@ def _deliver_notification_email_once(
 
         item.delivery_attempts += 1
         try:
-            send_mail(
-                item.title,
-                item.body,
-                settings.DEFAULT_FROM_EMAIL,
-                [item.user.email],
-                fail_silently=False,
-            )
+            if item.notification_type == "marketing":
+                from .marketing import unsubscribe_url
+                opt_out = unsubscribe_url(item.user)
+                EmailMessage(
+                    subject=item.title,
+                    body=(
+                        f"{item.body}\\n\\n"
+                        "You received this email because you subscribed to "
+                        "Marketlift marketing updates.\\n"
+                        f"Unsubscribe: {opt_out}"
+                    ),
+                    from_email=settings.DEFAULT_FROM_EMAIL,
+                    to=[item.user.email],
+                    headers={
+                        "List-Unsubscribe": f"<{opt_out}>",
+                        "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
+                    },
+                ).send(fail_silently=False)
+            else:
+                send_mail(
+                    item.title,
+                    item.body,
+                    settings.DEFAULT_FROM_EMAIL,
+                    [item.user.email],
+                    fail_silently=False,
+                )
         except Exception as exc:
             item.last_delivery_error = str(exc)[:1000]
             item.save(
