@@ -212,7 +212,18 @@ def _create_or_get_local_checkout(
 
 
 def create_checkout_order(**kwargs):
-    """Compatibility entry point; Stripe owns checkout orchestration."""
-    from .stripe_runtime import create_checkout_order as stripe_create_checkout_order
-
-    return stripe_create_checkout_order(**kwargs)
+    """Route marketplace purchases to the listing's home market provider."""
+    from listings.models import Listing
+    try:
+        seller_country = Listing.objects.select_related("seller").get(
+            pk=kwargs["listing_id"]
+        ).seller.country_code
+    except (Listing.DoesNotExist, ValueError, KeyError) as exc:
+        raise ValidationError({"listingId": "Listing not found."}) from exc
+    if seller_country == "GH":
+        from .paystack_runtime import create_checkout_order as paystack_checkout
+        return paystack_checkout(**kwargs)
+    if seller_country == "BR":
+        from .stripe_runtime import create_checkout_order as stripe_checkout
+        return stripe_checkout(**kwargs)
+    raise ValidationError("Online checkout is not enabled in this market.")
