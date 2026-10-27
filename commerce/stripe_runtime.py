@@ -450,6 +450,17 @@ def withdraw_available_balance(*, seller) -> dict:
     if provider.code != "stripe":
         raise ValidationError("Stripe is not the active commerce provider.")
 
+    # Never rely on a previously active Connect snapshot when releasing funds.
+    # Stripe may have restricted transfers since the last seller dashboard
+    # refresh or webhook. Confirm live recipient capability before reserving a
+    # payout batch, while keeping Marketlift Tier 2 as the local identity gate.
+    existing = SellerPaymentAccount.objects.filter(seller=seller).first()
+    if existing and existing.provider == "stripe" and existing.provider_recipient_id:
+        current = provider.get_recipient(existing.provider_recipient_id)
+        with transaction.atomic():
+            locked = SellerPaymentAccount.objects.select_for_update().get(pk=existing.pk)
+            _apply_stripe_account_snapshot(locked, current)
+
     with transaction.atomic():
         account = SellerPaymentAccount.objects.select_for_update().get(seller=seller)
         if (
