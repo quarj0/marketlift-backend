@@ -21,8 +21,11 @@ of the effective `checkoutEnabled` readiness result.
 Brazil seller setup exposes both existing Didit stages: CPF/name/date-of-birth
 verification for the seller badge, then document/liveness verification for
 payment eligibility. Each stage requires explicit consent. Pending hosted
-checks can be resumed and their results refreshed. Stripe Connect setup is a
-separate requirement, linked from the verification and payments screens.
+checks can be resumed and their results refreshed. Marketlift reuses the current
+Tier 2 approval when gating online-payment activation; it does not start a second
+Didit verification or transmit raw CPF or biometrics to the payout provider.
+The payout provider may still require independent financial-compliance checks.
+Stripe Connect onboarding remains separate if Stripe requires additional details.
 
 Buyers can resume a pending Stripe-hosted checkout from My orders. The orders
 screen refreshes while payment is pending. Only HTTPS checkout.stripe.com URLs
@@ -36,14 +39,14 @@ activation.
 
 ## Release verification
 
-Connected accounts request both `configuration.merchant.capabilities.card_payments`
-and `configuration.recipient.capabilities.stripe_balance.stripe_transfers`.
-Requesting transfers alone returns `capability_not_available_without_other_capability`
-for this setup. Hosted onboarding collects requirements for both configurations.
-The account-creation idempotency key includes a capability-payload version, so
-manual retries reuse the corrected request without reusing the rejected old body.
-Existing mapped accounts are resumed. Buyer charges remain on the platform and
-seller transfers still wait for the existing protected settlement workflow.
+New connected accounts request only `configuration.recipient.capabilities.stripe_balance.stripe_transfers` first.
+If Stripe explicitly returns `capability_not_available_without_other_capability`,
+the adapter retries with merchant/card-payment capability using the original
+versioned idempotency key, avoiding conflicts from changing request parameters.
+The host onboarding link requests only configurations present on that account.
+Existing connected account mappings and their requirements are preserved.
+Buyer charges remain on Marketlift's platform account and seller transfers
+still wait for the protected delivery settlement workflow.
 
 Seller payment activation uses a 30-second browser deadline. Its Accounts v2
 create/retrieve and Account Link calls use a separate SDK client with 3-second
@@ -59,7 +62,8 @@ raw provider error messages are excluded from these diagnostic entries. A Django
 these entries or the provider's API request logs in the matching test/live mode.
 
 Deploy the backend before the frontend because the frontend requests the new
-`sellerCheckoutEnabled` GraphQL field. This change requires no database migration.
+`mySellerPayoutSetupOptions` GraphQL field, as well as `sellerCheckoutEnabled`.
+This change requires no database migration.
 Explicit existing category policies remain authoritative; an intentional disabled
 policy must be reviewed separately in the admin console.
 
