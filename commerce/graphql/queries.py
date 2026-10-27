@@ -25,7 +25,7 @@ from commerce.services import (
     resolve_category_policy,
     seller_wallet,
 )
-from commerce.stripe_runtime import sync_seller_payment_account_from_stripe
+from commerce.seller_payouts import get_seller_payout_adapter
 
 from .mappers import (
     category_policy_to_type,
@@ -274,7 +274,7 @@ class CommerceQuery:
         try:
             # Stripe's live Accounts v2 state is authoritative. The local row is
             # only the seller-to-Stripe account mapping plus an audit/cache copy.
-            account = sync_seller_payment_account_from_stripe(seller=seller)
+            account = get_seller_payout_adapter(country_code=seller.country_code).refresh(seller=seller)
         except ValidationError as exc:
             raise validation_error(
                 exc,
