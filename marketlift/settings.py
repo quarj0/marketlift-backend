@@ -498,6 +498,10 @@ DIDIT_ENVIRONMENT = env_text("DIDIT_ENVIRONMENT", "sandbox")
 MARKETLIFT_COMMERCE_ENABLED = env_bool("MARKETLIFT_COMMERCE_ENABLED", False)
 # Marketplace buyer/seller commerce. Stripe Connect is the production provider.
 MARKETLIFT_COMMERCE_PROVIDER = os.getenv("MARKETLIFT_COMMERCE_PROVIDER", "stripe").strip().lower()
+# Ghana marketplace commerce uses an independent launch switch so turning on
+# the Brazil Stripe checkout does not inadvertently accept Ghana buyer funds.
+MARKETLIFT_GH_COMMERCE_ENABLED = env_bool("MARKETLIFT_GH_COMMERCE_ENABLED", False)
+MARKETLIFT_GH_TRANSFERS_ENABLED = env_bool("MARKETLIFT_GH_TRANSFERS_ENABLED", False)
 STRIPE_SECRET_KEY = os.getenv("STRIPE_SECRET_KEY", "").strip()
 STRIPE_WEBHOOK_SECRET = os.getenv("STRIPE_WEBHOOK_SECRET", "").strip()
 STRIPE_CONNECT_WEBHOOK_SECRET = os.getenv(
