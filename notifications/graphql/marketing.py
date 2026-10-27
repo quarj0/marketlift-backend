@@ -114,9 +114,10 @@ class MarketingMutation:
             raise not_found_error("Campaign", code="CAMPAIGN_NOT_FOUND") from exc
         if campaign.status not in (
             MarketingCampaign.Status.DRAFT, MarketingCampaign.Status.QUEUED,
+            MarketingCampaign.Status.DISPATCHING,
         ):
             raise validation_error(
-                ValidationError("A campaign already dispatching cannot be cancelled."),
+                ValidationError("Already dispatched campaigns cannot be cancelled."),
                 code="MARKETING_VALIDATION_ERROR",
             )
         campaign.status = MarketingCampaign.Status.CANCELLED
