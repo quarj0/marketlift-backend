@@ -24,6 +24,7 @@ Set these on **Django backend and Celery workers** for the environment:
 
 ```dotenv
 RESEND_API_KEY=<resend-api-key>
+MARKETLIFT_RECOMMENDATIONS_ENABLED=true
 DEFAULT_FROM_EMAIL=Marketlift <noreply@marketlift.com.br>
 REDIS_URL=redis://your-existing-redis-host:6379/0
 MARKETLIFT_PUBLIC_API_URL=https://api-dev.marketlift.com.br
@@ -46,6 +47,8 @@ uv run python manage.py test \
 ```
 
 Admin dashboard `dev` then exposes marketing drafts under **Settings → Notifications**.
+
+Recommendation emails are **disabled by default at the server level** to prevent sending unanticipated bulk messages during rollout. Set `MARKETLIFT_RECOMMENDATIONS_ENABLED=true` in DEV after checking consent and enable in production only after launch approval.
 
 ## Marketing campaign safety
 
