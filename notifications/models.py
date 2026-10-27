@@ -98,3 +98,73 @@ class WebPushDelivery(UUIDTimeStampedModel):
                 name="notif_push_pending_idx",
             )
         ]
+
+
+class RecommendationHistory(UUIDTimeStampedModel):
+    """Never repeatedly suggest the same listing to the same customer."""
+
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE,
+        related_name="recommendation_history",
+    )
+    listing = models.ForeignKey(
+        "listings.Listing", on_delete=models.CASCADE,
+        related_name="recommendation_history",
+    )
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=("user", "listing"), name="notif_unique_recommendation",
+            ),
+        ]
+
+
+class MarketingCampaign(UUIDTimeStampedModel):
+    """Plain-text promotional email, explicitly queued by an administrator."""
+
+    class Status(models.TextChoices):
+        DRAFT = "draft", "Draft"
+        QUEUED = "queued", "Queued"
+        DISPATCHING = "dispatching", "Dispatching"
+        DISPATCHED = "dispatched", "Queued for email delivery"
+        CANCELLED = "cancelled", "Cancelled"
+
+    subject = models.CharField(max_length=160)
+    body = models.TextField()
+    status = models.CharField(
+        max_length=16, choices=Status.choices, default=Status.DRAFT, db_index=True
+    )
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, on_delete=models.SET_NULL,
+        related_name="marketing_campaigns",
+    )
+    queued_at = models.DateTimeField(null=True, blank=True)
+    dispatched_at = models.DateTimeField(null=True, blank=True)
+    audience_cursor = models.UUIDField(null=True, blank=True)
+
+    class Meta:
+        ordering = ("-created_at",)
+
+
+class MarketingCampaignRecipient(UUIDTimeStampedModel):
+    """Idempotent per-campaign email audience record, with delivery feedback."""
+
+    campaign = models.ForeignKey(
+        MarketingCampaign, on_delete=models.CASCADE, related_name="recipients"
+    )
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE,
+        related_name="marketing_deliveries",
+    )
+    notification = models.OneToOneField(
+        Notification, null=True, blank=True, on_delete=models.SET_NULL,
+        related_name="marketing_campaign_recipient",
+    )
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=("campaign", "user"), name="notif_unique_campaign_recipient",
+            ),
+        ]

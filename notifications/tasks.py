@@ -1,6 +1,7 @@
 from celery import shared_task
 from django.conf import settings
-from django.core.mail import send_mail
+from django.core.mail import EmailMessage, send_mail
+from django.core.exceptions import ObjectDoesNotExist
 from django.db import transaction
 from django.utils import timezone
 
@@ -19,8 +20,11 @@ def _email_enabled(item):
             pass
     try:
         s = item.user.settings
-    except Exception:
-        return True
+    except ObjectDoesNotExist:
+        # Marketing requires explicit opt-in; no settings row means no consent.
+        return item.notification_type != "marketing"
+    if item.notification_type == "marketing" and item.user.email_verified_at is None:
+        return False
     if item.notification_type == "message":
         return s.email_messages
     if item.notification_type in {"listing", "moderation", "seller"}:
@@ -89,13 +93,32 @@ def _deliver_notification_email_once(
 
         item.delivery_attempts += 1
         try:
-            send_mail(
-                item.title,
-                item.body,
-                settings.DEFAULT_FROM_EMAIL,
-                [item.user.email],
-                fail_silently=False,
-            )
+            if item.notification_type == "marketing":
+                from .marketing import unsubscribe_url
+                opt_out = unsubscribe_url(item.user)
+                EmailMessage(
+                    subject=item.title,
+                    body=(
+                        f"{item.body}\n\n"
+                        "You received this email because you subscribed to "
+                        "Marketlift marketing updates.\n"
+                        f"Unsubscribe: {opt_out}"
+                    ),
+                    from_email=settings.DEFAULT_FROM_EMAIL,
+                    to=[item.user.email],
+                    headers={
+                        "List-Unsubscribe": f"<{opt_out}>",
+                        "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
+                    },
+                ).send(fail_silently=False)
+            else:
+                send_mail(
+                    item.title,
+                    item.body,
+                    settings.DEFAULT_FROM_EMAIL,
+                    [item.user.email],
+                    fail_silently=False,
+                )
         except Exception as exc:
             item.last_delivery_error = str(exc)[:1000]
             item.save(
@@ -282,3 +305,35 @@ def deliver_web_push_delivery(self, delivery_id: str):
         updated_at=now,
     )
     return "sent"
+
+
+@shared_task
+def generate_due_recommendation_emails() -> int:
+    """Hourly sweep; a customer receives at most one recommendation per week."""
+    from .recommendations import generate_due_recommendations
+    return generate_due_recommendations(batch_size=100)
+
+
+@shared_task
+def process_marketing_campaign_batch(campaign_id: str) -> int:
+    from .marketing import dispatch_campaign_batch
+    return dispatch_campaign_batch(campaign_id)
+
+
+@shared_task
+def recover_queued_marketing_campaigns() -> int:
+    """Run each minute so an unavailable broker cannot strand a campaign."""
+    from .models import MarketingCampaign
+
+    queued = list(
+        MarketingCampaign.objects.filter(
+            status__in=[
+                MarketingCampaign.Status.QUEUED,
+                MarketingCampaign.Status.DISPATCHING,
+            ],
+        ).order_by("queued_at").values_list("pk", flat=True)[:10]
+    )
+    for campaign_id in queued:
+        from .marketing import dispatch_campaign_batch
+        dispatch_campaign_batch(campaign_id)
+    return len(queued)

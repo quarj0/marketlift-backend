@@ -36,7 +36,7 @@ def push_enabled_for_notification(item: Notification) -> bool:
     account_settings = get_account_settings(item.user)
     if item.notification_type == "message":
         return account_settings.push_messages
-    if item.notification_type in {"listing", "moderation", "seller"}:
+    if item.notification_type in {"listing", "moderation", "seller", "saved_search"}:
         return account_settings.push_listing_updates
     return False
 
