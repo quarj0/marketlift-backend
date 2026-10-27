@@ -488,6 +488,10 @@ MARKETLIFT_IDENTITY_PROVIDER_READY = env_bool(
 DIDIT_API_KEY = env_text("DIDIT_API_KEY")
 DIDIT_WEBHOOK_SECRET = env_text("DIDIT_WEBHOOK_SECRET")
 DIDIT_TIER2_WORKFLOW_ID = env_text("DIDIT_TIER2_WORKFLOW_ID")
+DIDIT_GH_WORKFLOW_ID = env_text("DIDIT_GH_WORKFLOW_ID")
+# GH must not claim a national-register identity match from Didit OCR alone.
+# Ghana's NIA IVSP/authorized biometric verification must be integrated before live approval.
+MARKETLIFT_GH_IDENTITY_LIVE_ENABLED = env_bool("MARKETLIFT_GH_IDENTITY_LIVE_ENABLED", False)
 DIDIT_ENVIRONMENT = env_text("DIDIT_ENVIRONMENT", "sandbox")
 
 # Stripe Connect is explicitly gated independently of seller subscriptions.
