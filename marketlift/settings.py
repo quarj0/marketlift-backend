@@ -452,6 +452,8 @@ REST_FRAMEWORK = {
     ],
 }
 
+MARKETLIFT_RECOMMENDATIONS_ENABLED = env_bool("MARKETLIFT_RECOMMENDATIONS_ENABLED", False)
+
 EMAIL_BACKEND = "anymail.backends.resend.EmailBackend"
 
 ANYMAIL = {
