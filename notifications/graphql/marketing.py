@@ -2,7 +2,7 @@ from datetime import datetime
 
 import strawberry
 from django.core.exceptions import ValidationError
-from django.db.models import Q
+from django.db import transaction
 
 from accounts.models import AccountSettings
 from audit.services import record_audit_event
@@ -103,12 +103,13 @@ class MarketingMutation:
         return campaign_type(campaign)
 
     @strawberry.mutation
+    @transaction.atomic
     def cancel_marketing_campaign(
         self, info: strawberry.Info, campaign_id: strawberry.ID,
     ) -> MarketingCampaignType:
         actor = require_staff(info, roles={"admin"})
         try:
-            campaign = MarketingCampaign.objects.get(pk=str(campaign_id))
+            campaign = MarketingCampaign.objects.select_for_update().get(pk=str(campaign_id))
         except (MarketingCampaign.DoesNotExist, ValueError) as exc:
             raise not_found_error("Campaign", code="CAMPAIGN_NOT_FOUND") from exc
         if campaign.status not in (
