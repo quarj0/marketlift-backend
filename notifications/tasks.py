@@ -99,9 +99,9 @@ def _deliver_notification_email_once(
                 EmailMessage(
                     subject=item.title,
                     body=(
-                        f"{item.body}\\n\\n"
+                        f"{item.body}\n\n"
                         "You received this email because you subscribed to "
-                        "Marketlift marketing updates.\\n"
+                        "Marketlift marketing updates.\n"
                         f"Unsubscribe: {opt_out}"
                     ),
                     from_email=settings.DEFAULT_FROM_EMAIL,
