@@ -76,6 +76,19 @@ class RecipientFirstStripeTests(SimpleTestCase):
             request["use_case"]["account_onboarding"]["configurations"], ["recipient"]
         )
 
+    def test_return_url_requires_server_side_account_lookup(self):
+        with patch.object(
+            self.provider,
+            "get_recipient",
+            return_value={"configuration": {"recipient": {"capabilities": {}}}},
+        ), patch.object(self.provider, "_call", return_value={"url": "https://connect.stripe.com/setup/test"}) as call:
+            self.provider.create_kyc_link("acct_private_test")
+        return_url = call.call_args.args[1]["use_case"]["account_onboarding"]["return_url"]
+        self.assertEqual(
+            return_url, "https://dev.marketlift.com.br/selling/payments?stripe=return"
+        )
+        self.assertNotIn("acct_private_test", return_url)
+
     def test_existing_merchant_recipient_account_keeps_compatible_onboarding(self):
         with patch.object(
             self.provider,

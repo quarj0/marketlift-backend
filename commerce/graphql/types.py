@@ -52,6 +52,7 @@ class SellerPaymentAccountType:
     payout_destination_masked: str | None
     payouts_enabled: bool
     kyc_url: str | None
+    setup_state: str
 
 
 @strawberry.type
