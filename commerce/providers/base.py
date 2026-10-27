@@ -18,10 +18,13 @@ class CommerceProviderError(RuntimeError):
         *,
         retryable: bool = True,
         status_code: int | None = None,
+        code: str | None = None,
     ):
         super().__init__(message)
         self.retryable = retryable
         self.status_code = status_code
+        # Normalized provider code only; never expose raw provider payloads.
+        self.code = code
 
 
 class CommerceProvider(ABC):
