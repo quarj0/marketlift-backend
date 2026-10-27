@@ -33,9 +33,9 @@ def available(seller):
     )
 
 
-def _sandbox_standalone():
+def _sandbox_mode():
     # IS_PRODUCTION also enables staging's secure HTTP defaults. Only this
-    # explicit non-production allowlist may consume an unpersisted mock result.
+    # explicit non-production allowlist may consume mock identity results.
     return settings.DIDIT_ENVIRONMENT == "sandbox" and settings.MARKETLIFT_ENV in {
         "development",
         "dev",
@@ -178,6 +178,29 @@ def _payment_checks(decision, attempt):
     databases = _rows(decision.get("database_validations"))
     liveness = bool(live) and all(_approved(row) for row in live)
     face = bool(faces) and all(_approved(row) for row in faces)
+    if _sandbox_mode() and decision.get("environment") == "sandbox":
+        # Hosted Sandbox decisions contain synthetic identity fields. They can
+        # exercise the payment flow, but cannot prove ownership of a real CPF.
+        # Require the successful test steps and retain an explicit mock marker.
+        biometric_mock = any(
+            _approved(report)
+            and not report.get("errors")
+            and any(
+                row.get("service_id") in {"bra_cpf_facial", "bra_unico_idcloud"}
+                and row.get("outcome_code") == "MATCH"
+                for row in _rows(report.get("validations"))
+            )
+            for report in databases
+        )
+        return {
+            "sandbox_hosted": True,
+            "liveness": liveness,
+            "sandbox_identity_ownership": (bool(ids) and face) or biometric_mock,
+            "all_steps": all(
+                _approved(row) and not row.get("errors")
+                for row in ids + faces + databases
+            ),
+        }
     document = any(
         _approved(row)
         and row.get("verification_method", "document") == "document"
@@ -274,7 +297,7 @@ def _finish(attempt_id, *, status, checks, reference=None):
         V.Status.REJECTED: "Verification could not be completed. Review your details and try again.",
         V.Status.PENDING: "Complete your secure verification, then refresh its status.",
     }[status]
-    if checks.get("sandbox_standalone"):
+    if checks.get("sandbox_standalone") or checks.get("sandbox_hosted"):
         item.provider_result = (
             "Sandbox test approved. No real identity check was performed."
             if status == V.Status.VERIFIED
@@ -414,7 +437,7 @@ def submit_details(
         return _finish(
             item.id, status=V.Status.REVIEW, checks={"provider_response_valid": False}
         )
-    sandbox = _sandbox_standalone()
+    sandbox = _sandbox_mode()
     if sandbox:
         # Didit returns a static mock in Sandbox, not applicant-specific registry
         # evidence. Only use its declared test outcome in isolated test databases.
@@ -528,21 +551,21 @@ def refresh(item, *, for_admin=False):
         if item.automated_checks.get("tier1_revoked"):
             return item
         if item.tier == 1 and item.automated_checks.get("sandbox_standalone"):
-            if not _sandbox_standalone():
+            if not _sandbox_mode():
                 raise ValidationError(
                     "This is a sandbox test result. Start a new verification in the current environment."
                 )
             # Standalone sandbox request IDs are mock references, not saved
             # hosted sessions. Retain the immediate response's checked outcome.
             return item
+        if item.automated_checks.get("sandbox_hosted") and not _sandbox_mode():
+            raise ValidationError(
+                "This is a sandbox test result. Start a new verification in the current environment."
+            )
         try:
             decision = DiditClient().decision(item.provider_reference)
         except DiditUnavailable as exc:
-            if (
-                item.tier == 1
-                and _sandbox_standalone()
-                and exc.reason == "session_missing"
-            ):
+            if item.tier == 1 and _sandbox_mode() and exc.reason == "session_missing":
                 raise ValidationError(
                     "Didit does not save sandbox seller-details checks as sessions (HTTP 404). "
                     "Reset this dev test verification and submit it again to use the immediate test result."

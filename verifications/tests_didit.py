@@ -248,6 +248,70 @@ class DiditVerificationTests(TestCase):
         self.assertEqual(drain_didit_webhook_events(), 1)
         self.assertFalse(self.seller.payment_verified)
 
+    @override_settings(
+        IS_PRODUCTION=True, MARKETLIFT_ENV="staging", DIDIT_ENVIRONMENT="sandbox"
+    )
+    def test_sandbox_hosted_mock_can_complete_without_real_cpf_identity_fields(self):
+        item = self.payment_attempt()
+        decision = self.decision(item)
+        decision["environment"] = "sandbox"
+        decision["id_verifications"] = [{"status": "Approved"}]
+        self.client_provider.decision.return_value = decision
+        # An existing reviewed attempt can recover without a reset or new session.
+        item.status = V.Status.REVIEW
+        item.save(update_fields=("status",))
+        result = refresh(item)
+        self.assertEqual(result.status, V.Status.VERIFIED)
+        self.assertTrue(result.automated_checks["sandbox_identity_ownership"])
+        self.assertNotIn("identity_ownership", result.automated_checks)
+        self.assertIn("No real identity check", result.provider_result)
+        with override_settings(MARKETLIFT_ENV="production", DIDIT_ENVIRONMENT="live"):
+            with self.assertRaisesMessage(ValidationError, "sandbox test result"):
+                refresh(item)
+        decision["status"] = "Kyc Expired"
+        self.assertEqual(refresh(item).status, V.Status.REJECTED)
+        self.seller.refresh_from_db()
+        self.assertFalse(self.seller.payment_verified)
+
+    @override_settings(
+        IS_PRODUCTION=True, MARKETLIFT_ENV="staging", DIDIT_ENVIRONMENT="sandbox"
+    )
+    def test_sandbox_approval_without_required_biometric_steps_is_not_enough(self):
+        item = self.payment_attempt()
+        for field in ("liveness_checks", "face_matches", "id_verifications"):
+            with self.subTest(field=field):
+                decision = self.decision(item)
+                decision["environment"] = "sandbox"
+                decision[field] = []
+                self.client_provider.decision.return_value = decision
+                self.assertEqual(refresh(item).status, V.Status.REVIEW)
+        decision = self.decision(item)
+        decision["environment"] = "sandbox"
+        decision["id_verifications"][0]["status"] = "Declined"
+        self.client_provider.decision.return_value = decision
+        self.assertEqual(refresh(item).status, V.Status.REVIEW)
+
+    @override_settings(
+        IS_PRODUCTION=True, MARKETLIFT_ENV="production", DIDIT_ENVIRONMENT="live"
+    )
+    def test_live_static_mock_document_cannot_grant_payment_identity(self):
+        self.client_provider.decision.return_value = {"environment": "live"}
+        # Seed a verified prerequisite to test Tier 2 independently of Tier 1.
+        V.objects.create(
+            seller=self.seller,
+            tier=1,
+            status=V.Status.VERIFIED,
+            provider="didit",
+            legal_name="Seller One",
+            birth_date=DOB,
+        )
+        item = start_payment_verification(seller=self.seller, consent=True)
+        decision = self.decision(item)
+        decision["environment"] = "live"
+        decision["id_verifications"] = [{"status": "Approved"}]
+        self.client_provider.decision.return_value = decision
+        self.assertEqual(refresh(item).status, V.Status.REVIEW)
+
     def test_missing_liveness_face_or_cpf_identity_never_grants_tier2(self):
         item = self.payment_attempt()
         good = self.decision(item)

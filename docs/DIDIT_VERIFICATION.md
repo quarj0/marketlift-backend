@@ -87,6 +87,16 @@ A unique identity claim prevents concurrent duplicate approvals across sellers.
 
 ## Tier 2: hosted payment identity workflow
 
+In isolated Sandbox environments, an approved hosted session can complete the
+test flow with approved liveness and document/face steps (or the configured
+biometric database test route). Mock document fields do not have to identify the
+Tier 1 applicant. Results are marked `sandbox_hosted`/`sandbox_identity_ownership`
+and explicitly described as tests, not real identity checks. Session ID, workflow
+ID, vendor data and Sandbox environment must still match. Missing/failed required
+steps do not approve, and expiry still revokes test payment access. Existing
+Sandbox reviews can be refreshed after deployment without a reset. Live
+verification continues to require the actual identity evidence described below.
+
 Create/publish the workflow in the Didit Business Console using Brazilian sources
 actually enabled for the application. Pin its ID in the backend configuration.
 Configure adult age limits, appropriate face-match thresholds (at least 80/100
