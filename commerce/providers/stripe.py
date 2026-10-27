@@ -38,8 +38,9 @@ class StripeCommerceProvider(CommerceProvider):
     the matching Stripe API version automatically, so Marketlift deliberately
     does not set Stripe-Version itself.
 
-    Connected sellers use Accounts v2 with recipient and merchant capabilities;
-    Stripe requires card_payments alongside stripe_transfers for this setup.
+    Connected sellers use Accounts v2 recipient capabilities first. When Stripe
+    explicitly requires a merchant capability for the platform configuration,
+    the adapter falls back to its proven merchant+recipient request.
     Buyer payments are created on the platform, then the seller share is
     transferred only after the
     Marketlift delivery/buyer-protection workflow releases the settlement.
@@ -112,16 +113,16 @@ class StripeCommerceProvider(CommerceProvider):
                 f"Stripe request failed: {message}",
                 retryable=retryable,
                 status_code=status_code,
+                code=safe_code,
             ) from exc
 
     def create_recipient(self, *, payload: dict, idempotency_key: str) -> dict:
-        """Create the seller's Accounts v2 recipient account.
+        """Try recipient-only onboarding and use merchant only if Stripe requires it.
 
-        Only the V2 properties required for this Marketlift account model are
-        sent. In particular, there is no legacy top-level Account `type`.
-        `dashboard="express"` gives the seller a Stripe-hosted management
-        experience, while Marketlift remains responsible for pricing, Stripe
-        fees, and losses for this platform-controlled flow.
+        Stripe previously rejected recipient-only in this account with
+        capability_not_available_without_other_capability. Preserve the proven
+        merchant+recipient fallback, using the original idempotency key, without
+        forcing all new sellers through merchant onboarding upfront.
         """
         display_name = str(
             payload.get("display_name")
@@ -141,10 +142,35 @@ class StripeCommerceProvider(CommerceProvider):
         params = {
             "display_name": display_name,
             "contact_email": contact_email,
-            "identity": {
-                "country": country,
-            },
+            "identity": {"country": country},
             "dashboard": "express",
+            "configuration": {
+                "recipient": {
+                    "capabilities": {
+                        "stripe_balance": {
+                            "stripe_transfers": {"requested": True},
+                        },
+                    },
+                },
+            },
+        }
+        try:
+            return self._call(
+                self.onboarding_client.v2.core.accounts.create,
+                params,
+                {"idempotency_key": idempotency_key},
+                operation_name="create_recipient_only_account",
+            )
+        except CommerceProviderError as exc:
+            if exc.code != "capability_not_available_without_other_capability":
+                raise
+
+        # Some Stripe platform/country configurations require the merchant
+        # capability as a dependency. Never retry with the *same* idempotency
+        # key and different parameters; reuse the legacy key for compatibility
+        # with prior Marketlift onboarding attempts.
+        fallback = {
+            **params,
             "defaults": {
                 "responsibilities": {
                     "fees_collector": "application",
@@ -152,27 +178,20 @@ class StripeCommerceProvider(CommerceProvider):
                 },
             },
             "configuration": {
+                **params["configuration"],
                 "merchant": {
-                    "capabilities": {
-                        "card_payments": {"requested": True},
-                    },
-                },
-                "recipient": {
-                    "capabilities": {
-                        "stripe_balance": {
-                            "stripe_transfers": {
-                                "requested": True,
-                            },
-                        },
-                    },
+                    "capabilities": {"card_payments": {"requested": True}},
                 },
             },
         }
+        legacy_key = idempotency_key.replace(
+            "recipient-only-v2:", "merchant-recipient-v1:"
+        )
         return self._call(
             self.onboarding_client.v2.core.accounts.create,
-            params,
-            {"idempotency_key": idempotency_key},
-            operation_name="create_account",
+            fallback,
+            {"idempotency_key": legacy_key},
+            operation_name="create_merchant_recipient_account_fallback",
         )
 
     def get_recipient(self, recipient_id: str) -> dict:
@@ -191,7 +210,12 @@ class StripeCommerceProvider(CommerceProvider):
         )
 
     def create_kyc_link(self, recipient_id: str) -> dict:
-        """Create a single-use Stripe-hosted Account Link for onboarding."""
+        """Request only the configurations actually present on the account."""
+        account = self.get_recipient(recipient_id)
+        configuration = account.get("configuration") or {}
+        configurations = ["recipient"]
+        if configuration.get("merchant"):
+            configurations.insert(0, "merchant")
         frontend_url = getattr(
             settings,
             "MARKETLIFT_FRONTEND_URL",
@@ -204,7 +228,7 @@ class StripeCommerceProvider(CommerceProvider):
                 "use_case": {
                     "type": "account_onboarding",
                     "account_onboarding": {
-                        "configurations": ["merchant", "recipient"],
+                        "configurations": configurations,
                         "refresh_url": (
                             f"{frontend_url}/selling/payments?stripe=refresh"
                         ),

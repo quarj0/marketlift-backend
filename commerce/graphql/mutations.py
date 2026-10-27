@@ -26,11 +26,9 @@ from commerce.services import (
     refund_order,
     set_category_commerce_policy,
 )
-from commerce.stripe_runtime import (
-    activate_seller_payments,
-    create_checkout_order,
-    withdraw_available_balance,
-)
+from commerce.services import activate_seller_payments
+from commerce.seller_payouts import get_seller_payout_adapter
+from commerce.stripe_runtime import create_checkout_order
 
 from .mappers import (
     category_policy_to_type,
@@ -259,7 +257,7 @@ class CommerceMutation:
     def withdraw_seller_balance(self, info: strawberry.Info) -> PayoutPayload:
         seller = require_seller(info)
         try:
-            payload = withdraw_available_balance(seller=seller)
+            payload = get_seller_payout_adapter(country_code=seller.country_code).withdraw(seller=seller)
         except ValidationError as exc:
             raise validation_error(
                 exc, code="PAYOUT_VALIDATION_ERROR", status=409

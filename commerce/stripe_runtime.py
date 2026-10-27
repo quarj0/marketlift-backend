@@ -147,6 +147,11 @@ def activate_seller_payments(
 ) -> SellerPaymentAccount:
     """Create or resume the seller's Stripe-hosted Connect onboarding."""
     require_stripe_commerce_ready()
+    # The seller has already completed Marketlift/Didit Tier 2. Stripe may
+    # independently require its own financial-compliance checks, but we must
+    # never initiate payment onboarding without valid Marketlift verification.
+    if not seller.payment_verified:
+        raise ValidationError("Complete Marketlift Tier 2 identity verification before enabling payouts.")
     if seller.country_code != "BR":
         raise ValidationError(
             "Stripe Connect seller payouts are currently enabled for Brazil only."
@@ -214,7 +219,7 @@ def activate_seller_payments(
         # Version the changed capability payload so a cached rejection of the
         # old recipient-only request cannot conflict with the corrected request.
         # Manual retries of this payload still reuse one stable key per seller.
-        idempotency_key=f"stripe-connect-account:merchant-recipient-v1:{seller.id}",
+        idempotency_key=f"stripe-connect-account:recipient-only-v2:{seller.id}",
     )
     recipient_id = str(result.get("id") or "").strip()
     if not recipient_id:
