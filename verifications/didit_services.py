@@ -19,7 +19,9 @@ from .services import (
     cpf_digest,
     identity_digest,
     mask_cpf,
+    mask_identity,
     normalize_cpf,
+    normalize_identity_number,
     require_identity_verification_enabled,
 )
 
@@ -28,8 +30,8 @@ def available(seller):
     from marketlift.markets.service import identity_provider_for_country_code
 
     return (
-        seller.country_code == "BR"
-        and identity_provider_for_country_code("BR") == "didit"
+        seller.country_code in {"BR", "GH"}
+        and identity_provider_for_country_code(seller.country_code) == "didit"
     )
 
 
@@ -47,7 +49,11 @@ def _sandbox_mode():
 
 def require_didit(seller, *, payment=False):
     require_identity_verification_enabled()
-    if not available(seller) or not configured(payment=payment):
+    if (
+        not available(seller)
+        or not configured(payment=payment)
+        or (seller.country_code == "GH" and not settings.DIDIT_GH_WORKFLOW_ID)
+    ):
         raise ValidationError(
             "Identity verification is not available for your market yet."
         )
@@ -106,11 +112,12 @@ def _identity_matches(row, attempt):
     if not isinstance(row, dict):
         return False
     try:
-        cpf = normalize_cpf(
+        identity = normalize_identity_number(
             row.get("tax_number")
             or row.get("personal_number")
             or row.get("identification_number")
-            or ""
+            or "",
+            country_code=attempt.identity_country_code,
         )
     except ValidationError:
         return False
@@ -124,8 +131,11 @@ def _identity_matches(row, attempt):
             or " ".join([row.get("first_name") or "", row.get("last_name") or ""])
         ) == _name(attempt.legal_name)
     return (
-        identity_digest(cpf, country_code="BR", identity_type="cpf")
-        == attempt.identity_digest
+        identity_digest(
+            identity,
+            country_code=attempt.identity_country_code,
+            identity_type=attempt.identity_type,
+        ) == attempt.identity_digest
         and str(row.get("date_of_birth") or "") == attempt.birth_date.isoformat()
         and name_matches
     )
@@ -204,9 +214,13 @@ def _payment_checks(decision, attempt):
     document = any(
         _approved(row)
         and row.get("verification_method", "document") == "document"
-        and row.get("issuing_state") == "BRA"
+        and row.get("issuing_state") == ("GHA" if attempt.identity_country_code == "GH" else "BRA")
         and row.get("document_type")
-        in {"Identity Card", "Driver's License", "Passport"}
+        in (
+            {"Identity Card", "National ID", "National Identity Card"}
+            if attempt.identity_country_code == "GH"
+            else {"Identity Card", "Driver's License", "Passport"}
+        )
         and _identity_matches(row, attempt)
         for row in ids
     )
@@ -254,10 +268,20 @@ def _finish(attempt_id, *, status, checks, reference=None):
     item = V.objects.select_for_update().get(pk=attempt_id)
     previous = item.status
     if status == V.Status.VERIFIED:
+        # Ghana Card OCR + facial matching is NOT an authoritative NIA IVSP
+        # biometric verification. Ghanaian live results require that source.
+        # Never issue a verified/payment-verified badge without it.
+        if (
+            item.identity_country_code == "GH"
+            and not _sandbox_mode()
+        ):
+            checks["nia_authoritative_biometric_match"] = False
+            status = V.Status.REVIEW
         if seller.is_suspended:
             status = V.Status.REVIEW
         elif (
             item.tier == 2
+            and item.identity_country_code != "GH"
             and not V.objects.filter(
                 seller=seller,
                 tier=1,
@@ -392,6 +416,25 @@ def submit_details(
         raise ValidationError(
             "Seller identity verification is available to adults aged 18 or older."
         )
+    if seller.country_code == "GH":
+        number = normalize_identity_number(cpf, country_code="GH")
+        digest = identity_digest(number, country_code="GH", identity_type="national_id")
+        # Ghana Card must never be persisted as a scan or printed into logs.
+        # Tier 1 collects only consented details; the Didit hosted journey
+        # performs the biometric check in Tier 2.
+        return _new_attempt(
+            seller, 1,
+            legal_name=legal_name.strip(),
+            first_name=first_name or "",
+            last_name=last_name or "",
+            birth_date=birth_date,
+            identity_country_code="GH",
+            identity_type="national_id",
+            identity_digest=digest,
+            identity_masked=mask_identity(number, country_code="GH"),
+            provider_result="Details received. Continue secure identity verification.",
+            automated_checks={"details_recorded": True},
+        )
     cpf = normalize_cpf(cpf)
     digest = identity_digest(cpf, country_code="BR", identity_type="cpf")
     if V.objects.filter(
@@ -498,7 +541,13 @@ def start_payment_verification(*, seller, consent):
         seller=seller, tier=1, provider="didit", status=V.Status.VERIFIED
     ).first()
     if not tier1:
-        raise ValidationError("Complete Tier 1 seller details verification first.")
+        if seller.country_code == "GH":
+            tier1 = V.objects.filter(
+                seller=seller, tier=1, provider="didit",
+                status__in=[V.Status.PENDING, V.Status.REVIEW],
+            ).first()
+        if not tier1:
+            raise ValidationError("Complete Tier 1 seller details verification first.")
     if seller.payment_verified:
         raise ValidationError("Your payment identity has already been verified.")
     pending = V.objects.filter(
@@ -514,13 +563,17 @@ def start_payment_verification(*, seller, consent):
         first_name=tier1.first_name,
         last_name=tier1.last_name,
         birth_date=tier1.birth_date,
-        identity_country_code="BR",
-        identity_type="cpf",
+        identity_country_code=tier1.identity_country_code,
+        identity_type=tier1.identity_type,
         identity_digest=tier1.identity_digest,
         identity_masked=tier1.identity_masked,
         cpf_masked=tier1.cpf_masked,
         cpf_digest=tier1.cpf_digest,
-        workflow_id=settings.DIDIT_TIER2_WORKFLOW_ID,
+        workflow_id=(
+            settings.DIDIT_GH_WORKFLOW_ID
+            if seller.country_code == "GH"
+            else settings.DIDIT_TIER2_WORKFLOW_ID
+        ),
     )
     try:
         data = DiditClient().create_session(item)
