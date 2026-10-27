@@ -282,14 +282,12 @@ class GoogleFlowTests(TestCase):
         self.assertEqual(GoogleIdentity.objects.get().user_id, user.pk)
 
     @patch("accounts.google_auth.exchange_code", return_value=claims())
-    def test_suspended_deactivated_inactive_and_staff_accounts_rejected(self, exchange):
+    def test_suspended_deactivated_and_inactive_accounts_rejected(self, exchange):
         user = self.customer()
         for fields in [
             dict(suspended_at=timezone.now()),
             dict(deactivated_at=timezone.now()),
             dict(is_active=False),
-            dict(is_staff=True),
-            dict(is_superuser=True),
         ]:
             with self.subTest(fields=fields):
                 User.objects.filter(pk=user.pk).update(**fields)
@@ -300,9 +298,37 @@ class GoogleFlowTests(TestCase):
                     suspended_at=None,
                     deactivated_at=None,
                     is_active=True,
-                    is_staff=False,
-                    is_superuser=False,
                 )
+
+    @patch("accounts.google_auth.exchange_code", return_value=claims())
+    def test_staff_marketplace_google_login_keeps_roles_without_admin_access(self, exchange):
+        user = self.customer(is_staff=True, admin_role="admin")
+        response = self.callback(self.start())
+        self.assertEqual(
+            response["Location"], "https://dev.marketlift.com.br/selling?tab=items"
+        )
+        current = self.client.get("/api/v1/auth/session/").json()["user"]
+        self.assertEqual(current["id"], str(user.pk))
+        self.assertTrue(current["isStaff"])
+
+        # Being logged in as staff on the MARKETPLACE surface cannot run
+        # privileged admin queries without a separate admin MFA session.
+        response = self.client.post(
+            "/graphql/",
+            json.dumps({"query": "query { adminUsers { id } }"}),
+            content_type="application/json",
+            HTTP_ORIGIN="https://dev.marketlift.com.br",
+        )
+        self.assertIn("errors", response.json())
+        self.assertIn("ADMIN_SESSION_REQUIRED", str(response.json()["errors"]))
+
+    @patch("accounts.google_auth.exchange_code", return_value=claims())
+    def test_superuser_can_use_marketplace_google_login_without_admin_session(self, exchange):
+        user = self.customer(is_staff=True, is_superuser=True, admin_role="super_admin")
+        self.callback(self.start())
+        current = self.client.get("/api/v1/auth/session/").json()["user"]
+        self.assertTrue(current["isSuperuser"])
+        self.assertEqual(current["id"], str(user.pk))
 
     @patch("accounts.google_auth.exchange_code", return_value=claims())
     def test_registration_gate_blocks_new_users_but_allows_existing(self, exchange):
