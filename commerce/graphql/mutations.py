@@ -20,6 +20,7 @@ from commerce.models import CommercePayment, Dispute, Order, Settlement
 from commerce.providers.base import CommerceProviderError
 from commerce.services import (
     configure_listing_commerce,
+    resolve_category_policy,
     mark_order_processing,
     mark_order_shipped,
     open_order_dispute,
@@ -78,8 +79,71 @@ def _order_for_seller(seller, order_id) -> Order:
         raise not_found_error("Order", code="ORDER_NOT_FOUND") from exc
 
 
+@strawberry.input
+class ListingCheckoutConfigurationInput:
+    listing_id: strawberry.ID
+    checkout_enabled: bool
+    stock_quantity: int
+    shipping_enabled: bool
+    local_delivery_enabled: bool
+    pickup_enabled: bool
+    package_weight_grams: int | None = None
+    package_length_cm: int | None = None
+    package_width_cm: int | None = None
+    package_height_cm: int | None = None
+
+
 @strawberry.type
 class CommerceMutation:
+    @strawberry.mutation
+    def configure_listings_commerce(
+        self,
+        info: strawberry.Info,
+        configurations: list[ListingCheckoutConfigurationInput],
+    ) -> bool:
+        """Apply one seller's eligible listing changes atomically.
+
+        Nothing is persisted if any listing is ineligible, not owned by this
+        seller, unpublished, or fails the existing checkout validations.
+        """
+        seller = require_seller(info)
+        if not configurations or len(configurations) > 100:
+            raise validation_error(
+                ValidationError("Select between 1 and 100 listings to update."),
+                code="COMMERCE_LISTING_VALIDATION_ERROR",
+            )
+        seen: set[str] = set()
+        try:
+            with transaction.atomic():
+                for item in configurations:
+                    listing_id = str(item.listing_id)
+                    if listing_id in seen:
+                        raise ValidationError("A listing may only be updated once.")
+                    seen.add(listing_id)
+                    listing = _owned_listing(seller, listing_id)
+                    if listing.status != "published":
+                        raise ValidationError("Only published listings can enable online sales.")
+                    if resolve_category_policy(listing.category).mode == "disabled":
+                        raise ValidationError("This listing does not support online checkout.")
+                    configure_listing_commerce(
+                        listing=listing,
+                        checkout_enabled=item.checkout_enabled,
+                        stock_quantity=item.stock_quantity,
+                        shipping_enabled=item.shipping_enabled if item.checkout_enabled else False,
+                        local_delivery_enabled=item.local_delivery_enabled if item.checkout_enabled else False,
+                        pickup_enabled=item.pickup_enabled if item.checkout_enabled else False,
+                        package_weight_grams=item.package_weight_grams if item.shipping_enabled and item.checkout_enabled else None,
+                        package_length_cm=item.package_length_cm if item.shipping_enabled and item.checkout_enabled else None,
+                        package_width_cm=item.package_width_cm if item.shipping_enabled and item.checkout_enabled else None,
+                        package_height_cm=item.package_height_cm if item.shipping_enabled and item.checkout_enabled else None,
+                    )
+        except ValidationError as exc:
+            raise validation_error(
+                exc, code="COMMERCE_LISTING_VALIDATION_ERROR"
+            ) from exc
+        return True
+
+
     @strawberry.mutation
     def configure_listing_commerce(
         self,
