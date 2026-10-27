@@ -28,12 +28,16 @@ class VerificationQuery:
         )
         # Legacy manual/Stripe badges do not count as the Didit prerequisite.
         first = rows.filter(
-            tier=1, **({"provider": "didit"} if seller.country_code == "BR" else {})
+            tier=1, **({"provider": "didit"} if seller.country_code in {"BR", "GH"} else {})
         ).first()
-        second = rows.filter(tier=2).first()
+        second = rows.filter(
+            tier=2, **({"provider": "didit"} if seller.country_code in {"BR", "GH"} else {})
+        ).first()
         enabled = settings.MARKETLIFT_IDENTITY_VERIFICATION_ENABLED and available(
             seller
         )
+        if seller.country_code == "GH":
+            enabled = bool(enabled and settings.DIDIT_GH_WORKFLOW_ID)
         return SellerVerificationOverview(
             tier1=verification_to_type(first) if first else None,
             tier2=verification_to_type(second) if second else None,
