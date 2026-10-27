@@ -214,6 +214,19 @@ class ListingQuery:
         ]
 
     @strawberry.field
+    def my_saved_listing_ids(self, info: strawberry.Info) -> list[strawberry.ID]:
+        """Lightweight favorite state for listing grids: IDs only, one SQL query."""
+        user = require_user(info)
+        from listings.models import SavedListing
+
+        public_listing_ids = Listing.objects.public().values("pk")
+        return [
+            str(pk) for pk in SavedListing.objects.filter(
+                user=user, listing_id__in=public_listing_ids,
+            ).exclude(listing__seller__user=user).values_list("listing_id", flat=True)
+        ]
+
+    @strawberry.field
     def my_saved_listings(self, info: strawberry.Info) -> list[ListingType]:
         user = require_user(info)
         return [

@@ -221,6 +221,10 @@ class AdminLoginVerifyView(APIView):
                 {"detail": getattr(exc, "messages", [str(exc)])[0]}, status=400
             )
         login(request, user, backend="django.contrib.auth.backends.ModelBackend")
+        # A marketplace login for the same user is not an admin login.
+        # Only successful admin email-code verification grants this session
+        # access to staff GraphQL operations.
+        request.session["marketlift_admin_mfa_verified"] = True
         record_audit_event(
             actor=user,
             action="auth.admin_login",
