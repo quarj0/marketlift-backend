@@ -55,6 +55,14 @@ class SellerPaymentAccountType:
 
 
 @strawberry.type
+class SellerPayoutSetupOptionsType:
+    provider: str
+    payout_methods: list[str]
+    onboarding_type: str
+    requires_provider_verification: bool
+
+
+@strawberry.type
 class SellerWalletType:
     pending_cents: int
     available_cents: int
