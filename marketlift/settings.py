@@ -682,6 +682,10 @@ CELERY_BEAT_SCHEDULE.update(
             "task": "listings.tasks.expire_due_listings",
             "schedule": 3600.0,
         },
+        "ghana-commerce-reconciliation": {
+            "task": "commerce.tasks.reconcile_pending_ghana_commerce",
+            "schedule": 300.0,
+        },
         "saved-search-alerts": {
             "task": "saved_searches.tasks.process_saved_search_alerts",
             "schedule": 900.0,
