@@ -2,10 +2,12 @@
 
 from unittest.mock import Mock, patch
 
+from django.core.exceptions import ValidationError
 from django.test import SimpleTestCase, override_settings
 
 from commerce.providers.base import CommerceProviderError
 from commerce.providers.stripe import StripeCommerceProvider
+from commerce.seller_payouts import StripeSellerPayoutAdapter, get_seller_payout_adapter
 
 
 @override_settings(MARKETLIFT_FRONTEND_URL="https://dev.marketlift.com.br")
@@ -91,3 +93,27 @@ class RecipientFirstStripeTests(SimpleTestCase):
             request["use_case"]["account_onboarding"]["configurations"],
             ["merchant", "recipient"],
         )
+
+    def test_marketlift_tier_two_verification_is_required_for_activation(self):
+        seller = Mock(payment_verified=False)
+        with patch("commerce.stripe_runtime.activate_seller_payments") as activation:
+            with self.assertRaises(ValidationError):
+                StripeSellerPayoutAdapter().activate(
+                    seller=seller, recipient_payload={}, payout_method="bank_account"
+                )
+        activation.assert_not_called()
+
+    def test_verified_tier_two_is_reused_without_second_didit_submission(self):
+        seller = Mock(payment_verified=True)
+        with patch("commerce.stripe_runtime.activate_seller_payments") as activation:
+            StripeSellerPayoutAdapter().activate(
+                seller=seller, recipient_payload={}, payout_method="bank_account"
+            )
+        activation.assert_called_once_with(
+            seller=seller, recipient_payload={}, payout_method="bank_account"
+        )
+
+    def test_unsupported_pix_payouts_are_not_advertised(self):
+        options = get_seller_payout_adapter(country_code="BR").options
+        self.assertEqual(options.payout_methods, ("bank_account",))
+        self.assertTrue(options.requires_provider_verification)
