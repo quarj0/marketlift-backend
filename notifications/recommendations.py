@@ -7,7 +7,7 @@ from datetime import timedelta
 
 from django.contrib.auth import get_user_model
 from django.db import transaction
-from django.db.models import F, Q
+from django.db.models import Exists, F, OuterRef, Q
 from django.utils import timezone
 
 from accounts.services import get_account_settings
@@ -89,6 +89,7 @@ def recommend_for_user(*, user, now=None):
 def generate_due_recommendations(*, batch_size=100, now=None):
     """Fair rolling sweep; users with no matches are retried next week."""
     now = now or timezone.now()
+    # EXISTS avoids the saved x viewed join explosion for active shoppers.
     eligible = (
         get_user_model().objects.filter(
             is_active=True,
@@ -96,14 +97,15 @@ def generate_due_recommendations(*, batch_size=100, now=None):
             suspended_at__isnull=True,
             email_verified_at__isnull=False,
         )
-        .filter(
-            Q(saved_listings__isnull=False) | Q(recently_viewed_listings__isnull=False)
+        .annotate(
+            has_saved=Exists(SavedListing.objects.filter(user_id=OuterRef("pk"))),
+            has_recent=Exists(RecentlyViewedListing.objects.filter(user_id=OuterRef("pk"))),
         )
+        .filter(Q(has_saved=True) | Q(has_recent=True))
         .filter(
             Q(settings__recommendations_checked_at__isnull=True)
             | Q(settings__recommendations_checked_at__lte=now - RECOMMENDATION_INTERVAL)
         )
-        .distinct()
         .order_by(F("settings__recommendations_checked_at").asc(nulls_first=True), "pk")
         .values_list("pk", flat=True)[: max(1, min(int(batch_size), 200))]
     )
