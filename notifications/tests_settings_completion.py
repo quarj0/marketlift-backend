@@ -29,6 +29,7 @@ from sellers.models import SellerProfile
     EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend",
     MARKETLIFT_FRONTEND_URL="https://dev.marketlift.com.br",
     ANYMAIL={"RESEND_API_KEY": "test-key-do-not-send"},
+    MARKETLIFT_RECOMMENDATIONS_ENABLED=True,
 )
 class SettingsDeliveryIntegrationTests(TestCase):
     def user(self, name, *, verified=True, marketing=False, recommended=True):
