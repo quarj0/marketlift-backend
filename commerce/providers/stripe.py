@@ -38,8 +38,9 @@ class StripeCommerceProvider(CommerceProvider):
     the matching Stripe API version automatically, so Marketlift deliberately
     does not set Stripe-Version itself.
 
-    Connected sellers use Accounts v2 with recipient and merchant capabilities;
-    Stripe requires card_payments alongside stripe_transfers for this setup.
+    Connected sellers use Accounts v2 recipient capabilities first. When Stripe
+    explicitly requires a merchant capability for the platform configuration,
+    the adapter falls back to its proven merchant+recipient request.
     Buyer payments are created on the platform, then the seller share is
     transferred only after the
     Marketlift delivery/buyer-protection workflow releases the settlement.
