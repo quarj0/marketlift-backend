@@ -107,9 +107,9 @@ class CommerceMutation:
         seller, unpublished, or fails the existing checkout validations.
         """
         seller = require_seller(info)
-        if not configurations or len(configurations) > 100:
+        if not configurations or len(configurations) > 500:
             raise validation_error(
-                ValidationError("Select between 1 and 100 listings to update."),
+                ValidationError("Select between 1 and 500 listings to update."),
                 code="COMMERCE_LISTING_VALIDATION_ERROR",
             )
         seen: set[str] = set()
