@@ -51,6 +51,7 @@ class SellerPaymentAccount(UUIDTimeStampedModel):
     class PayoutMethod(models.TextChoices):
         PIX = "pix", "Pix"
         BANK_ACCOUNT = "bank_account", "Bank account"
+        MOBILE_MONEY = "mobile_money", "Mobile Money"
 
     seller = models.OneToOneField(
         "sellers.SellerProfile",
@@ -158,6 +159,7 @@ class CommercePayment(UUIDTimeStampedModel):
     class Method(models.TextChoices):
         PIX = "pix", "Pix"
         CARD = "card", "Card"
+        MOBILE_MONEY = "mobile_money", "Mobile Money"
 
     class Status(models.TextChoices):
         PENDING = "pending", "Pending"
