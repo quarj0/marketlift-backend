@@ -62,9 +62,34 @@ class StripeSellerPayoutAdapter:
         return withdraw_available_balance(seller=seller)
 
 
+class GhanaPaystackPayoutAdapter:
+    options = PayoutSetupOptions(
+        provider="paystack",
+        payout_methods=("mobile_money", "bank_account"),
+        onboarding_type="embedded",
+        requires_provider_verification=False,
+    )
+
+    def activate(self, *, seller, recipient_payload: dict, payout_method: str) -> SellerPaymentAccount:
+        from .paystack_runtime import activate_seller_payments
+        return activate_seller_payments(
+            seller=seller, recipient_payload=recipient_payload, payout_method=payout_method
+        )
+
+    def refresh(self, *, seller) -> SellerPaymentAccount | None:
+        from .paystack_runtime import sync_seller_payment_account
+        return sync_seller_payment_account(seller=seller)
+
+    def withdraw(self, *, seller) -> dict:
+        from .paystack_runtime import withdraw_available_balance
+        return withdraw_available_balance(seller=seller)
+
+
 def get_seller_payout_adapter(*, country_code: str) -> SellerPayoutAdapter:
     provider = str(getattr(settings, "MARKETLIFT_COMMERCE_PROVIDER", "stripe")).strip().lower()
     country = str(country_code or "").strip().upper()
+    if country == "GH":
+        return GhanaPaystackPayoutAdapter()
     if country == "BR" and provider == "stripe":
         return StripeSellerPayoutAdapter()
     raise ValidationError(
