@@ -39,6 +39,7 @@ from .mappers import (
 )
 from .types import (
     SellerPayoutSetupOptionsType,
+    GhanaPayoutDestinationType,
     AdminCommerceSummaryType,
     CategoryCommercePolicyType,
     CheckoutQuoteType,
@@ -279,6 +280,37 @@ class CommerceQuery:
             onboarding_type=options.onboarding_type,
             requires_provider_verification=options.requires_provider_verification,
         )
+
+    @strawberry.field
+    def my_ghana_payout_destinations(
+        self, info: strawberry.Info, payout_method: str
+    ) -> list[GhanaPayoutDestinationType]:
+        seller = require_seller(info)
+        if seller.country_code != "GH":
+            raise validation_error(
+                ValidationError("Ghana payout destinations are available only in Ghana."),
+                code="PAYOUT_VALIDATION_ERROR",
+            )
+        if payout_method not in {"mobile_money", "bank_account"}:
+            raise validation_error(
+                ValidationError("Choose Mobile Money or a bank account."),
+                code="PAYOUT_VALIDATION_ERROR",
+            )
+        from django.core.cache import cache
+        from commerce.providers.paystack import PaystackCommerceProvider
+
+        key = f"paystack:gh:payout-destinations:{payout_method}"
+        rows = cache.get(key)
+        if rows is None:
+            try:
+                rows = PaystackCommerceProvider().list_banks(payout_method=payout_method)
+            except CommerceProviderError as exc:
+                raise domain_error(
+                    "Payout destinations are temporarily unavailable.",
+                    code="PAYMENT_PROVIDER_ERROR", status=502,
+                ) from exc
+            cache.set(key, rows, timeout=3600)
+        return [GhanaPayoutDestinationType(**row) for row in rows]
 
     @strawberry.field
     def my_seller_payment_account(
