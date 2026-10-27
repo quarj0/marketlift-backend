@@ -26,7 +26,7 @@ from .models import (
     Settlement,
     Shipment,
 )
-from .flags import require_stripe_commerce_ready, stripe_commerce_ready
+from .flags import require_stripe_commerce_ready, commerce_ready_for_country, stripe_commerce_ready
 from .policy_models import CategoryCommercePolicy, ListingCommerceSettings
 from .providers import get_commerce_provider
 from .providers.base import CommerceProviderError
@@ -97,7 +97,7 @@ def listing_commerce_state(listing: Listing) -> dict:
     reasons: list[str] = []
     if not listing.seller.payment_verified:
         reasons.append("seller_payment_identity_required")
-    if not stripe_commerce_ready():
+    if not commerce_ready_for_country(listing.seller.country_code):
         reasons.append("commerce_not_enabled")
     if policy.mode == CategoryCommercePolicy.Mode.DISABLED:
         reasons.append("category_classified_only")
@@ -107,7 +107,7 @@ def listing_commerce_state(listing: Listing) -> dict:
         reasons.append("seller_not_verified")
     if (
         account is None
-        or account.provider != "stripe"
+        or account.provider != ("paystack" if listing.seller.country_code == "GH" else "stripe")
         or account.status != SellerPaymentAccount.Status.ACTIVE
     ):
         reasons.append("seller_payments_not_active")
