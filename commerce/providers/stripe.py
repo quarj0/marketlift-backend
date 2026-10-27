@@ -232,10 +232,10 @@ class StripeCommerceProvider(CommerceProvider):
                         "refresh_url": (
                             f"{frontend_url}/selling/payments?stripe=refresh"
                         ),
-                        "return_url": (
-                            f"{frontend_url}/selling/payments"
-                            f"?stripe=return&accountId={recipient_id}"
-                        ),
+                        # The logged-in seller is mapped server-side. Never
+                        # rely on an account ID from a redirect as proof that
+                        # onboarding is complete or to select a Stripe account.
+                        "return_url": f"{frontend_url}/selling/payments?stripe=return",
                     },
                 },
             },
