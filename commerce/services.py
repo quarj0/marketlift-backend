@@ -620,7 +620,7 @@ def seller_wallet(seller) -> dict:
         "available_cents": available_cents,
         "payout_requested_cents": payout_requested_cents,
         "paid_out_cents": paid_out_cents,
-        "currency": "BRL",
+        "currency": "GHS" if seller.country_code == "GH" else "BRL",
     }
 
 
@@ -690,7 +690,13 @@ def refund_order(*, order: Order, reason: str = "") -> Order:
         raise ValidationError(
             "Seller payout has already started; refund requires manual financial recovery."
         )
-    provider = get_commerce_provider()
+    if payment.provider == "paystack":
+        # Paystack refunds are asynchronous. Never mark a refund as completed
+        # when a provider has only accepted a refund request.
+        raise ValidationError(
+            "Paystack refunds require confirmed processing. Contact support while this order remains protected."
+        )
+    provider = get_commerce_provider(country_code=order.seller.country_code)
     provider.cancel_charge(payment.provider_charge_id)
     return finalize_order_refund(
         payment=payment,
