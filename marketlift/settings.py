@@ -452,9 +452,9 @@ REST_FRAMEWORK = {
     ],
 }
 
-# Review queue grace period; not a promise of legal erasure or backup expiry.
+# Deletion request review delay (default immediate); not backup or legal retention expiry.
 MARKETLIFT_ACCOUNT_DELETION_REVIEW_DAYS = int(
-    os.getenv("MARKETLIFT_ACCOUNT_DELETION_REVIEW_DAYS", "30")
+    os.getenv("MARKETLIFT_ACCOUNT_DELETION_REVIEW_DAYS", "0")
 )
 
 MARKETLIFT_RECOMMENDATIONS_ENABLED = env_bool("MARKETLIFT_RECOMMENDATIONS_ENABLED", False)
