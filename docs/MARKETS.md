@@ -45,9 +45,9 @@ Seller plans and promotion products use explicit market prices. A numeric legacy
 
 Example:
 
-- Ghana Professional: GH₵150/month
-- Nigeria Professional: ₦18,000/month
-- Brazil Professional: R$79/month
+- Ghana Pro introductory preset: GH₵99/month
+- Nigeria Pro introductory preset: ₦13,500/month
+- Brazil Pro: uses its independently managed BRL price
 
 A paid plan/promotion without a price for a market is not offered there. `adminMarkets.pricingReady` and `pricingIssues` tell the admin UI what is still missing.
 
