@@ -150,3 +150,9 @@ class AccountDeletionRequestTests(TestCase):
             output = request_password_reset(identifier=self.user.email)
         self.assertTrue(output["success"])
         send.assert_not_called()
+
+    def test_deletion_queues_provider_subscription_cancellation_on_commit(self):
+        with patch("accounts.tasks.stop_recurring_billing_for_deletion.delay") as enqueue:
+            with self.captureOnCommitCallbacks(execute=True):
+                row = self._request()
+        enqueue.assert_called_once_with(str(row.pk))
