@@ -729,6 +729,10 @@ CELERY_BEAT_SCHEDULE.update(
             "task": "accounts.tasks.recover_deletion_subscription_cancellations",
             "schedule": 900.0,
         },
+        "account-closure-billing-recovery": {
+            "task": "accounts.tasks.recover_closed_account_subscription_cancellations",
+            "schedule": 900.0,
+        },
     }
 )
 
