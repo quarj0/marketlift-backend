@@ -221,7 +221,14 @@ class PlatformSettingsMutation:
         )
         if enabling_market:
             readiness = market_readiness(market)
-            if not readiness.launch_ready:
+            # Allow the Ghana market to be enabled as a closed development
+            # pilot without overriding the production launch blockers.
+            from django.conf import settings
+            is_ghana_dev_pilot = (
+                market.code == "GH"
+                and settings.MARKETLIFT_ENV in {"dev", "development", "test", "testing"}
+            )
+            if not readiness.launch_ready and not is_ghana_dev_pilot:
                 raise validation_error(
                     ValidationError(
                         {
