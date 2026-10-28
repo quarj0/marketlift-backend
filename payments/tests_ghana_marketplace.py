@@ -248,3 +248,102 @@ class GhanaCommerceTests(TestCase):
         with self.assertRaises(ValidationError):
             self.checkout()
         self.assertTrue(commerce_ready_for_country("BR"))
+
+    @override_settings(
+        MARKETLIFT_ENV="production",
+        MARKETLIFT_GH_IDENTITY_LIVE_ENABLED=False,
+        PAYSTACK_SECRET_KEY="sk_live_test_placeholder",
+    )
+    def test_production_requires_ghana_identity_approval(self):
+        self.assertFalse(commerce_ready_for_country("GH"))
+        self.assertFalse(listing_commerce_state(self.listing)["checkout_enabled"])
+
+    @override_settings(
+        MARKETLIFT_ENV="production",
+        MARKETLIFT_GH_IDENTITY_LIVE_ENABLED=True,
+        DIDIT_GH_WORKFLOW_ID="gh-workflow",
+        DIDIT_WEBHOOK_SECRET="test-secret",
+        DIDIT_ENVIRONMENT="live",
+        PAYSTACK_SECRET_KEY="sk_test_ghana_marketplace",
+    )
+    def test_production_requires_live_paystack_credentials(self):
+        self.assertFalse(commerce_ready_for_country("GH"))
+
+    @patch("commerce.ghana_checkout.GhanaPaystackClient")
+    def test_cross_market_buyer_cannot_buy_ghana_listing(self, api_cls):
+        self.buyer.country_code = "BR"
+        self.buyer.save(update_fields=("country_code",))
+        with self.assertRaises(ValidationError):
+            self.checkout()
+        api_cls.assert_not_called()
+        self.assertEqual(
+            self.listing.commerce_settings.stock_quantity, 3
+        )
+
+    @patch("commerce.ghana_checkout.GhanaPaystackClient")
+    def test_ghana_shipping_uses_region_without_brazil_cep(self, api_cls):
+        api_cls.return_value.initialize_checkout.side_effect = lambda **kw: {
+            "reference": kw["reference"],
+            "authorization_url": "https://checkout.paystack.com/gh-address",
+        }
+        order, payment = self.checkout(
+            key="ghana-shipping", fulfillment="local_delivery",
+            shipping={
+                "country": "GH", "street": "Asokwa Road",
+                "district": "Asokwa", "city": "Kumasi", "state": "Ashanti",
+            }
+        )
+        self.assertEqual(order.shipping_address["state"], "ASHANTI")
+        self.assertEqual(order.shipping_address["country"], "GH")
+        self.assertEqual(payment.provider, "paystack")
+
+    def test_signed_paystack_webhook_routes_transfer_and_rejects_tampering(self):
+        import hashlib
+        import hmac
+        from unittest.mock import patch
+
+        payload = {
+            "event": "transfer.success",
+            "data": {"reference": "ml-gh-batch-test"},
+        }
+        raw = json.dumps(payload, separators=(",", ":")).encode()
+        signature = hmac.new(
+            b"sk_test_ghana_marketplace", raw, hashlib.sha512
+        ).hexdigest()
+
+        with patch("payments.api.views.reconcile_ghana_paystack_event.delay") as queued:
+            response = self.client.post(
+                "/api/v1/webhooks/paystack/", data=raw,
+                content_type="application/json",
+                HTTP_X_PAYSTACK_SIGNATURE=signature,
+            )
+            self.assertEqual(response.status_code, 200)
+            queued.assert_called_once_with(
+                "transfer.success", {"reference": "ml-gh-batch-test"}
+            )
+
+            tampered = raw.replace(b"success", b"failed")
+            response = self.client.post(
+                "/api/v1/webhooks/paystack/", data=tampered,
+                content_type="application/json",
+                HTTP_X_PAYSTACK_SIGNATURE=signature,
+            )
+            self.assertEqual(response.status_code, 401)
+            queued.assert_called_once()
+
+    @override_settings(MARKETLIFT_PAYMENTS_ENABLED=False)
+    def test_signed_transfer_webhook_still_reconciles_when_checkout_paused(self):
+        import hashlib
+        import hmac
+        from unittest.mock import patch
+        payload = {"event": "transfer.failed", "data": {"reference": "ml-gh-abcd"}}
+        raw = json.dumps(payload).encode()
+        signature = hmac.new(b"sk_test_ghana_marketplace", raw, hashlib.sha512).hexdigest()
+        with patch("payments.api.views.reconcile_ghana_paystack_event.delay") as queued:
+            response = self.client.post(
+                "/api/v1/webhooks/paystack/", data=raw,
+                content_type="application/json",
+                HTTP_X_PAYSTACK_SIGNATURE=signature,
+            )
+        self.assertEqual(response.status_code, 200)
+        queued.assert_called_once()
