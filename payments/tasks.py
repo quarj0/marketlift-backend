@@ -146,4 +146,28 @@ def reconcile_pending_ghana_money():
             done += 1
         except Exception:
             continue
+    # Missing refund webhooks must not strand a refund indefinitely.
+    refunds = list(
+        CommercePayment.objects.filter(
+            provider="paystack", order__currency="GHS",
+            order__status=Order.Status.REFUND_PENDING,
+        ).order_by("updated_at")[:30]
+    )
+    from commerce.ghana_checkout import reconcile_ghana_refund
+    for payment in refunds:
+        refund_id = (payment.checkout_data or {}).get("refund_id")
+        if not refund_id:
+            continue  # Ambiguous initiation requires support-led reconciliation.
+        try:
+            row = GhanaPaystackClient().get_refund(str(refund_id))
+            if str(row.get("id") or "") != str(refund_id):
+                continue
+            status = str(row.get("status") or "").lower()
+            if status in {"processed", "failed"}:
+                if reconcile_ghana_refund(
+                    data=row, event="refund.processed" if status == "processed" else "refund.failed",
+                ):
+                    done += 1
+        except Exception:
+            continue
     return {"reconciled": done}
