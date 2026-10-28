@@ -100,7 +100,7 @@ class GhanaCommerceTests(TestCase):
         self.assertEqual(payment.method, "mobile_money")
         self.assertEqual(order.total_cents, 12000)
         self.assertEqual(payment.checkout_data["checkout_url"], "https://checkout.paystack.com/ghana-test")
-        self.assertEqual(self.listing.commerce_settings.stock_quantity, 2)
+        self.assertEqual(ListingCommerceSettings.objects.get(listing=self.listing).stock_quantity, 2)
         api.initialize_checkout.assert_called_once()
         arguments = api.initialize_checkout.call_args.kwargs
         self.assertEqual(arguments["currency"] if "currency" in arguments else "GHS", "GHS")
