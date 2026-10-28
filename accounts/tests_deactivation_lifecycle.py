@@ -83,3 +83,14 @@ class DeactivatedSellerAccountTests(TestCase):
             )
         pending.refresh_from_db()
         self.assertFalse(pending.is_active)
+
+        # Suspension followed by an admin restore is not a substitute for
+        # proving ownership of the original registration email.
+        pending.suspended_at = timezone.now()
+        pending.save(update_fields=("suspended_at", "updated_at"))
+        with self.assertRaises(ValidationError):
+            reactivate_account(
+                user=pending, actor=self.admin, reason="Still not email verified"
+            )
+        pending.refresh_from_db()
+        self.assertFalse(pending.is_active)
