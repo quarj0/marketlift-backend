@@ -10,6 +10,10 @@ from .web_push import WebPushError, WebPushHTTPError, send_web_push, web_push_co
 
 
 def _email_enabled(item):
+    # Queued transactional/marketing messages must not outlive a deletion
+    # request; legal notices are handled separately by privacy support.
+    if not item.user.is_active or item.user.deactivated_at:
+        return False
     if item.user.is_staff and (item.data or {}).get("adminOperational"):
         try:
             from platform_settings.models import PlatformConfiguration
