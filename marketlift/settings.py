@@ -452,6 +452,11 @@ REST_FRAMEWORK = {
     ],
 }
 
+# Review queue grace period; not a promise of legal erasure or backup expiry.
+MARKETLIFT_ACCOUNT_DELETION_REVIEW_DAYS = int(
+    os.getenv("MARKETLIFT_ACCOUNT_DELETION_REVIEW_DAYS", "30")
+)
+
 MARKETLIFT_RECOMMENDATIONS_ENABLED = env_bool("MARKETLIFT_RECOMMENDATIONS_ENABLED", False)
 
 EMAIL_BACKEND = "anymail.backends.resend.EmailBackend"
@@ -714,6 +719,10 @@ CELERY_BEAT_SCHEDULE.update(
         },
         "cleanup-expired-sessions": {
             "task": "marketlift.tasks.cleanup_expired_sessions",
+            "schedule": 86400.0,
+        },
+        "account-deletion-retention-review": {
+            "task": "accounts.tasks.review_due_account_deletions",
             "schedule": 86400.0,
         },
     }
