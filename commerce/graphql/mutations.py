@@ -29,7 +29,7 @@ from commerce.services import (
 )
 from commerce.services import activate_seller_payments
 from commerce.seller_payouts import get_seller_payout_adapter
-from commerce.stripe_runtime import create_checkout_order
+from commerce.checkout_reliability import create_checkout_order
 
 from .mappers import (
     category_policy_to_type,
