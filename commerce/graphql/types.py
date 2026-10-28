@@ -44,6 +44,12 @@ class CategoryCommercePolicyType:
 
 
 @strawberry.type
+class GhanaPayoutInstitutionType:
+    code: str
+    name: str
+
+
+@strawberry.type
 class SellerPaymentAccountType:
     provider: str
     recipient_id: str | None
