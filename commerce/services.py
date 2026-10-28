@@ -213,7 +213,8 @@ def configure_listing_commerce(
     package_height_cm: int | None = None,
 ) -> ListingCommerceSettings:
     if checkout_enabled:
-        require_stripe_commerce_ready()
+        if not commerce_ready_for_country(listing.seller.country_code):
+            raise ValidationError("Online checkout is not ready for this marketplace.")
         if not listing.seller.payment_verified:
             raise ValidationError("Complete Tier 2 identity verification before enabling online checkout.")
     policy = resolve_category_policy(listing.category)
