@@ -65,7 +65,8 @@ def market_profile(request):
                 getattr(settings, "MARKETLIFT_IDENTITY_VERIFICATION_ENABLED", False)
                 and identity_provider_ready
             )
-        payload["commerceEnabled"] = bool(profile.country_code == "BR" and stripe_commerce_ready())
+        from commerce.flags import commerce_ready_for_country
+        payload["commerceEnabled"] = commerce_ready_for_country(profile.country_code)
         payload["paymentsEnabled"] = payment_ready
         payload["identityVerificationEnabled"] = identity_ready
         return payload
@@ -96,7 +97,7 @@ def market_profile(request):
             },
             "commerce": {
                 "enabled": bool(active_payload["commerceEnabled"]),
-                "provider": "stripe",
+                "provider": "paystack" if active.country_code == "GH" else "stripe",
             },
             "payments": {
                 "enabled": bool(active_payload["paymentsEnabled"]),
