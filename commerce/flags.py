@@ -26,7 +26,8 @@ def ghana_paystack_commerce_ready() -> bool:
         and (
             str(getattr(settings, "MARKETLIFT_ENV", "")).lower() not in {"production", "prod"}
             or (
-                bool(getattr(settings, "MARKETLIFT_GH_IDENTITY_LIVE_ENABLED", False))
+                str(getattr(settings, "PAYSTACK_SECRET_KEY", "")).startswith("sk_live_")
+                and bool(getattr(settings, "MARKETLIFT_GH_IDENTITY_LIVE_ENABLED", False))
                 and bool(getattr(settings, "DIDIT_GH_WORKFLOW_ID", ""))
                 and bool(getattr(settings, "DIDIT_WEBHOOK_SECRET", ""))
                 and str(getattr(settings, "DIDIT_ENVIRONMENT", "")) == "live"
