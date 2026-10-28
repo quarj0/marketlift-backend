@@ -93,7 +93,7 @@ def reconcile_ghana_charge(reference: str) -> str:
         str(data.get("reference") or "") != payment.order.reference
         or str(data.get("currency") or "").upper() != "GHS"
         or int(data.get("amount") or 0) != payment.amount_cents
-        or str(data.get("customer", {}).get("email") or "").casefold() != payment.order.buyer.email.casefold()
+        or str((data.get("customer") or {}).get("email") or "").casefold() != payment.order.buyer.email.casefold()
     ):
         raise CommerceProviderError("Payment verification did not match the order.", retryable=False)
 
@@ -176,12 +176,14 @@ def reconcile_ghana_refund(*, data: dict, event: str) -> bool:
     raw_transaction = data.get("transaction")
     transaction_id = str(raw_transaction.get("id") if isinstance(raw_transaction, dict) else raw_transaction or "")
     reference = str(data.get("transaction_reference") or "")
+    if not transaction_id and not reference:
+        return False
+    payment_filter = models.Q(provider_charge_id=transaction_id) if transaction_id else models.Q(pk__isnull=True)
+    if reference:
+        payment_filter |= models.Q(order__reference=reference)
     payment = CommercePayment.objects.filter(
         provider="paystack", order__currency="GHS",
-    ).filter(
-        models.Q(provider_charge_id=transaction_id)
-        | models.Q(order__reference=reference)
-    ).first()
+    ).filter(payment_filter).first()
     if not payment or not transaction_id and not reference:
         return False
     with transaction.atomic():
