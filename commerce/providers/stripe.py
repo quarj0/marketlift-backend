@@ -272,6 +272,18 @@ class StripeCommerceProvider(CommerceProvider):
             retryable=False,
         )
 
+    def get_checkout_session(self, session_id: str) -> dict:
+        """Fetch the authoritative hosted-checkout state after missed webhooks."""
+        if not isinstance(session_id, str) or not session_id.startswith("cs_"):
+            raise CommerceProviderError(
+                "Invalid Stripe checkout session identifier.", retryable=False
+            )
+        return self._call(
+            self.stripe_client.v1.checkout.sessions.retrieve,
+            session_id,
+            operation_name="checkout_session_retrieve",
+        )
+
     def create_order(self, *, payload: dict, idempotency_key: str) -> dict:
         """Create hosted Checkout on the Marketlift platform account.
 

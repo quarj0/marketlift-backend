@@ -118,16 +118,10 @@ def reconcile_ghana_charge(reference: str) -> str:
             approve_commerce_payment(locked)
             return "approved"
         if status in {"failed", "abandoned", "reversed"}:
-            from .checkout_reliability import _restore_reserved_stock
-            order = Order.objects.select_for_update().get(pk=locked.order_id)
-            if order.status == Order.Status.PENDING_PAYMENT:
-                _restore_reserved_stock(order=order)
-                order.status = Order.Status.CANCELLED
-                order.cancelled_at = timezone.now()
-                order.save(update_fields=("status", "cancelled_at", "updated_at"))
-            locked.status = CommercePayment.Status.FAILED
-            locked.provider_status = status
-            locked.save(update_fields=("status", "provider_status", "updated_at"))
+            from .checkout_reconciliation import close_unpaid_checkout
+            close_unpaid_checkout(
+                payment_id=locked.pk, status=status, expired=status == "abandoned",
+            )
         return status
 
 
