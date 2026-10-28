@@ -688,6 +688,10 @@ CELERY_BEAT_SCHEDULE.update(
             "task": "payments.tasks.reconcile_pending_ghana_money",
             "schedule": 300.0,
         },
+        "marketplace-checkout-status-reconciliation": {
+            "task": "payments.tasks.reconcile_pending_commerce_checkouts",
+            "schedule": 180.0,
+        },
         "personalized-recommendation-digests": {
             "task": "notifications.tasks.generate_due_recommendation_emails",
             "schedule": 3600.0,
