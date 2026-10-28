@@ -5,8 +5,10 @@ is explicitly requested. Dry-run is the default to make deployment safe.
 """
 from __future__ import annotations
 
+from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
+from marketlift.markets.pricing import market_pricing_readiness
 
 from platform_settings.africa_market_price_presets import (
     AFRICA_PLAN_PRICES,
@@ -45,10 +47,26 @@ class Command(BaseCommand):
             help="With --apply, intentionally replace existing numeric prices. "
             "Existing active/inactive switches are always preserved.",
         )
+        parser.add_argument(
+            "--verify",
+            action="store_true",
+            help="Read-only: fail if any selected market lacks active paid-plan or promotion prices.",
+        )
 
     def handle(self, *args, **options):
         apply_changes = bool(options["apply"])
         overwrite = bool(options["overwrite"])
+        verify = bool(options["verify"])
+        environment = str(getattr(settings, "MARKETLIFT_ENV", "development")).strip().lower()
+        if apply_changes and environment not in {
+            "development", "dev", "staging", "test", "testing"
+        }:
+            raise CommandError(
+                "Price writes are restricted to non-production development/staging. "
+                "Run this command against the isolated DEV database only."
+            )
+        if verify and (apply_changes or overwrite):
+            raise CommandError("--verify is read-only and cannot be combined with --apply or --overwrite.")
         if overwrite and not apply_changes:
             raise CommandError("--overwrite requires --apply.")
         if overwrite and not options.get("country"):
@@ -97,6 +115,26 @@ class Command(BaseCommand):
                 f"Plans: {', '.join(missing_plans) or 'none'}; "
                 f"promotions: {', '.join(missing_products) or 'none'}."
             )
+
+        if verify:
+            blockers = []
+            for code in selected:
+                ready, issues = market_pricing_readiness(markets[code])
+                self.stdout.write(
+                    f"{'READY' if ready else 'INCOMPLETE'} {code} ({markets[code].currency})"
+                )
+                for issue in issues:
+                    self.stdout.write(f"  - {issue}")
+                    blockers.append(f"{code}: {issue}")
+            if blockers:
+                raise CommandError(
+                    f"Market pricing verification failed: {len(blockers)} blocker(s) "
+                    "across selected countries."
+                )
+            self.stdout.write(self.style.SUCCESS(
+                f"Verified active seller plan and promotion prices: {', '.join(selected)}."
+            ))
+            return
 
         created = updated = untouched = 0
         with transaction.atomic():
