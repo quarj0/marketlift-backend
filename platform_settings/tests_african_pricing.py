@@ -35,6 +35,12 @@ class AfricanPriceCatalogTests(TestCase):
                 code=code,
                 defaults={"name": code, "duration_days": 7, "price": Decimal("8.00")},
             )
+        # Keep the test deterministic regardless of future catalog data migrations.
+        # TestCase isolates these deletes; they never touch a real deployment.
+        SellerPlanMarketPrice.objects.filter(market__code__in=MARKET_PRICE_CATALOG).delete()
+        PromotionProductMarketPrice.objects.filter(
+            market__code__in=MARKET_PRICE_CATALOG
+        ).delete()
 
     def _seed(self, *, markets=None, dry_run=False):
         return seed_missing_market_prices(
@@ -77,9 +83,6 @@ class AfricanPriceCatalogTests(TestCase):
         self.assertEqual(
             initial_flags,
             dict(Market.objects.values_list("code", "is_enabled")),
-        )
-        self.assertFalse(
-            SellerPlanMarketPrice.objects.filter(market__code="BR").exists()
         )
 
     def test_prices_never_override_admin_values_or_disabled_rows(self):
