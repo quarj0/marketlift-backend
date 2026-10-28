@@ -27,4 +27,12 @@ class Migration(migrations.Migration):
             model_name="accountrecoverychallenge",
             index=models.Index(fields=["user", "consumed_at", "-created_at"], name="acct_recovery_user_idx"),
         ),
+        migrations.AlterModelOptions(
+            name="accountdeletionrequest",
+            options={
+                "ordering": ("requested_at",),
+                "verbose_name": "personal-data erasure request",
+                "verbose_name_plural": "personal-data erasure requests",
+            },
+        ),
     ]
