@@ -198,6 +198,38 @@ class GhanaCommerceTests(TestCase):
         return order, settlement
 
     @patch("commerce.ghana_payouts.GhanaPaystackClient")
+    def test_reversed_completed_transfer_reopens_balance_once_with_audit_entry(self, api_cls):
+        api = api_cls.return_value
+        api.get_recipient.return_value = {
+            "recipient_code": self.account.provider_recipient_id,
+            "currency": "GHS", "active": True,
+        }
+        api.initiate_transfer.side_effect = lambda **kw: {
+            "reference": kw["reference"], "status": "pending",
+        }
+        order, settlement = self.make_available()
+        ref = withdraw_ghana_balance(seller=self.seller)["transfer_id"]
+        reconcile_transfer(reference=ref, row={"status": "success"})
+        settlement.refresh_from_db()
+        self.assertEqual(settlement.status, Settlement.Status.PAID)
+        reconcile_transfer(reference=ref, row={"status": "reversed"})
+        settlement.refresh_from_db()
+        self.assertEqual(settlement.status, Settlement.Status.AVAILABLE)
+        self.assertIsNone(settlement.paid_at)
+        self.assertEqual(
+            list(LedgerEntry.objects.filter(
+                order=order, kind=LedgerEntry.Kind.SELLER_PAYOUT,
+            ).values_list("amount_cents", flat=True)),
+            [-11400, 11400],
+        )
+        reconcile_transfer(reference=ref, row={"status": "reversed"})
+        self.assertEqual(
+            LedgerEntry.objects.filter(
+                order=order, kind=LedgerEntry.Kind.SELLER_PAYOUT,
+            ).count(), 2,
+        )
+
+    @patch("commerce.ghana_payouts.GhanaPaystackClient")
     def test_retryable_transfer_failure_keeps_batch_reserved_and_no_duplicate(self, api_cls):
         api = api_cls.return_value
         api.get_recipient.return_value = {
