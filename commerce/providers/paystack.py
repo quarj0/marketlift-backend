@@ -190,6 +190,11 @@ class PaystackCommerceProvider(CommerceProvider):
             raise CommerceProviderError("Invalid transfer reference.", retryable=False)
         return self._request("GET", f"/transfer/verify/{reference}")
 
+    def get_refund(self, refund_id: str) -> dict:
+        if not re.fullmatch(r"[0-9]{1,20}", str(refund_id or "")):
+            raise CommerceProviderError("Invalid refund reference.", retryable=False)
+        return self._request("GET", f"/refund/{refund_id}")
+
     def cancel_charge(self, charge_id: str, *, amount_cents: int | None = None) -> dict:
         # An accepted refund request is NOT a completed refund. Callers must
         # await and verify Paystack's final status before updating ledgers.
