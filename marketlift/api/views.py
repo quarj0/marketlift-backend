@@ -74,7 +74,10 @@ def market_profile(request):
                 and settings.DIDIT_GH_WORKFLOW_ID
                 and settings.DIDIT_API_KEY
                 and settings.DIDIT_WEBHOOK_SECRET
-                and not settings.IS_PRODUCTION
+                and settings.MARKETLIFT_ENV in {
+                    "development", "dev", "staging", "test", "testing",
+                }
+                and settings.DIDIT_ENVIRONMENT == "sandbox"
                 and getattr(settings, "MARKETLIFT_IDENTITY_VERIFICATION_ENABLED", False)
             )
         payload["commerceEnabled"] = bool(commerce_ready_for_country(profile.country_code) and payment_ready and identity_ready)
