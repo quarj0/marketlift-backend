@@ -21,9 +21,9 @@ from .models import (
 
 
 def _review_delay_days() -> int:
-    # Operational review window, not a universal statutory retention period.
-    configured = int(getattr(settings, "MARKETLIFT_ACCOUNT_DELETION_REVIEW_DAYS", 30))
-    return min(max(configured, 1), 365)
+    # Default immediate triage; this is not a universal statutory period.
+    configured = int(getattr(settings, "MARKETLIFT_ACCOUNT_DELETION_REVIEW_DAYS", 0))
+    return min(max(configured, 0), 365)
 
 
 def request_account_deletion(*, user, confirmation: str, current_password: str = "", request=None):
