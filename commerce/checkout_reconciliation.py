@@ -7,6 +7,7 @@ after a provider-confirmed outcome. The scheduled job is deliberately bounded.
 from __future__ import annotations
 
 from datetime import timedelta
+import logging
 
 from django.db import transaction
 from django.utils import timezone
@@ -14,6 +15,8 @@ from django.utils import timezone
 from .checkout_reliability import _restore_reserved_stock
 from .models import CommercePayment, Order, Settlement
 from .providers.base import CommerceProviderError
+
+logger = logging.getLogger(__name__)
 
 
 @transaction.atomic
@@ -218,7 +221,12 @@ def reconcile_stale_checkouts(*, limit: int = 40) -> dict:
                 counts["changed"] += 1
             elif result in {"needs_provider_session", "unconfirmed"}:
                 counts["uncertain"] += 1
-        except Exception:
-            # One provider outage or invalid session must not interrupt others.
+        except Exception as exc:
+            # Keep PII and provider payloads out of logs. Error class and
+            # order UUID are sufficient for operational investigation.
+            logger.warning(
+                "checkout_reconciliation_unavailable order_id=%s error=%s",
+                order_id, type(exc).__name__,
+            )
             counts["uncertain"] += 1
     return counts
