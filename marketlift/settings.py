@@ -495,6 +495,9 @@ DIDIT_ENVIRONMENT = env_text("DIDIT_ENVIRONMENT", "sandbox")
 
 # Stripe Connect is explicitly gated independently of seller subscriptions.
 MARKETLIFT_COMMERCE_ENABLED = env_bool("MARKETLIFT_COMMERCE_ENABLED", False)
+# Separate explicit launch flag; never enable Ghana seller money movement just
+# because the Paystack key already handles marketplace service billing.
+MARKETLIFT_GH_COMMERCE_ENABLED = env_bool("MARKETLIFT_GH_COMMERCE_ENABLED", False)
 # Marketplace buyer/seller commerce. Stripe Connect is the production provider.
 MARKETLIFT_COMMERCE_PROVIDER = os.getenv("MARKETLIFT_COMMERCE_PROVIDER", "stripe").strip().lower()
 STRIPE_SECRET_KEY = os.getenv("STRIPE_SECRET_KEY", "").strip()
