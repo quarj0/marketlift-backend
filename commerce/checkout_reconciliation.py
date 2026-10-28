@@ -69,7 +69,8 @@ def reconcile_stripe_checkout(payment: CommercePayment) -> str:
         amount = -1
     currency = str(session.get("currency") or "").upper()
     if (
-        reference != order.reference
+        str(session.get("id") or "") != payment.provider_order_id
+        or reference != order.reference
         or session_order_id != str(order.id)
         or amount != order.total_cents
         or currency != order.currency
@@ -180,7 +181,7 @@ def reconcile_stale_checkouts(*, limit: int = 40) -> dict:
             order__status=Order.Status.PENDING_PAYMENT,
             created_at__lt=timezone.now() - timedelta(minutes=2),
             provider__in=("stripe", "paystack"),
-        ).order_by("created_at").values_list("order_id", flat=True)[:limit]
+        ).order_by("updated_at", "created_at").values_list("order_id", flat=True)[:limit]
     )
     counts = {"checked": 0, "changed": 0, "uncertain": 0, "legacy_repaired": 0}
     legacy = list(
@@ -204,6 +205,11 @@ def reconcile_stale_checkouts(*, limit: int = 40) -> dict:
                 "status", flat=True
             ).first()
             result = reconcile_pending_checkout(order_id)
+            # Rotate unresolved checkouts rather than letting the oldest
+            # provider-pending rows starve every newer order forever.
+            CommercePayment.objects.filter(
+                order_id=order_id, status=CommercePayment.Status.PENDING,
+            ).update(updated_at=timezone.now())
             counts["checked"] += 1
             after = Order.objects.filter(pk=order_id).values_list(
                 "status", flat=True
