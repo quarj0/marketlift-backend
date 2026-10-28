@@ -55,6 +55,12 @@ def normalize_identity_number(value: str, *, country_code: str) -> str:
     # External providers remain authoritative for country-specific identity rules.
     # This local check only rejects malformed/unsafe values before hashing them.
     normalized = re.sub(r"[\s.-]+", "", raw)
+    if profile.country_code == "GH":
+        # NIA's Ghana Card PIN format for Ghanaian nationals:
+        # GHA-123456789-0. Format-only validation is never proof of identity.
+        if not re.fullmatch(r"GHA[0-9]{10}", normalized):
+            raise ValidationError({"identityNumber": "Enter a valid Ghana Card PIN (GHA-123456789-0)."})
+        return normalized
     if not re.fullmatch(r"[A-Z0-9]{6,32}", normalized):
         raise ValidationError(
             {"identityNumber": f"Enter a valid {profile.identity_label} number."}
