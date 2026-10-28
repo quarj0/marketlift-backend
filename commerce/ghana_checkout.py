@@ -132,7 +132,8 @@ def reconcile_ghana_charge(reference: str) -> str:
 
 
 def request_ghana_refund(*, order: Order, reason: str) -> Order:
-    require_country_commerce_ready("GH")
+    # Customer refunds remain possible even after emergency checkout shutdown.
+    # Authorization and payout-state checks below remain enforced.
     payment = order.payments.filter(
         provider="paystack", status=CommercePayment.Status.APPROVED,
     ).order_by("-created_at").first()
