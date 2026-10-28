@@ -17,6 +17,34 @@ def stripe_commerce_ready() -> bool:
     )
 
 
+def ghana_paystack_commerce_ready() -> bool:
+    return (
+        bool(getattr(settings, "MARKETLIFT_COMMERCE_ENABLED", False))
+        and bool(getattr(settings, "MARKETLIFT_GH_COMMERCE_ENABLED", False))
+        and bool(getattr(settings, "PAYSTACK_SECRET_KEY", ""))
+        and bool(getattr(settings, "MARKETLIFT_PAYMENTS_ENABLED", False))
+    )
+
+
+def commerce_ready_for_country(country_code: str) -> bool:
+    if country_code == "GH":
+        return ghana_paystack_commerce_ready()
+    return country_code == "BR" and stripe_commerce_ready()
+
+
+def require_country_commerce_ready(country_code: str) -> None:
+    if not commerce_ready_for_country(country_code):
+        raise ValidationError("Online checkout is not enabled for this market.")
+
+
+def commerce_provider_for_country(country_code: str) -> str:
+    if country_code == "GH":
+        return "paystack"
+    if country_code == "BR":
+        return "stripe"
+    raise ValidationError("Online checkout is not supported in this market.")
+
+
 def require_stripe_commerce_ready() -> None:
     if not stripe_commerce_ready():
         raise ValidationError(
