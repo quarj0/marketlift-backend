@@ -50,6 +50,12 @@ def reactivate_account(*, user, actor, reason: str, request=None):
     reason = (reason or "").strip()
     if not reason:
         raise ValidationError({"reason": "A reactivation reason is required."})
+    from .models import AccountDeletionRequest
+    if AccountDeletionRequest.objects.filter(user=user).exists():
+        raise ValidationError(
+            "This account has an outstanding deletion request; "
+            "support must resolve the privacy request before any reactivation."
+        )
     if user.is_active and user.suspended_at is None and user.deactivated_at is None:
         return user
     if user.suspended_at is None and user.deactivated_at is None:
