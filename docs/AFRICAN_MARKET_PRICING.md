@@ -30,15 +30,14 @@ Existing benefits stay global: Free has 5 active listings; Basic 25; Pro 100 wit
 
 Migration platform_settings.0008_african_market_price_catalog seeds missing prices for existing plans/products. It never enables countries, touches Brazil or overwrites an admin-entered price.
 
-If plans and promotion products were first created *after* the migration, use the existing domain seed command then the safe country-price command:
+Preview first, then use the safe country-price command. If the plan and promotion definition rows do not exist yet, choose --bootstrap-catalog to add **only missing** standard definitions; do not run the older seed_marketplace_domain just to create prices, as it updates existing plan definitions.
 
-    uv run python manage.py seed_marketplace_domain
     uv run python manage.py seed_market_prices
     uv run python manage.py seed_market_prices --market GH --apply
-    uv run python manage.py seed_market_prices --apply
+    uv run python manage.py seed_market_prices --apply --bootstrap-catalog
     uv run python manage.py test platform_settings.tests_african_pricing platform_settings.tests_markets
 
-Without --apply, the seed_market_prices command only previews. --apply inserts only missing rows; it does not overwrite manually modified or inactive prices. Adjust pricing later in Admin -> Markets -> country -> Plan prices / Promotion prices.
+Without --apply, seed_market_prices only previews. --apply inserts missing country rows and preserves existing custom/inactive prices. --bootstrap-catalog also preserves existing seller plan features and promotion definitions. Adjust pricing later in Admin -> Markets -> country -> Plan prices / Promotion prices.
 
 The amounts are major currency units. The Paystack API uses scaled subunits; XOF must still be multiplied by 100 for transport even though prices have no decimal fraction.
 
