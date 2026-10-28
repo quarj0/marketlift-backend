@@ -35,8 +35,7 @@ def sync_mercado_pago_order(self, order_id: str):
     retry_kwargs={"max_retries": 5},
 )
 def sync_paystack_transaction(self, reference: str):
-    if not getattr(settings, "MARKETLIFT_PAYMENTS_ENABLED", False):
-        return {"ignored": True, "reason": "payments_disabled"}
+    # Reconcile already-created payments even if new billing is paused.
     provider = get_payment_provider(name="paystack")
     payment = Payment.objects.filter(
         provider="paystack", provider_order_id=reference
