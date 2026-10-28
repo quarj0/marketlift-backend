@@ -49,11 +49,12 @@ def _sandbox_mode():
 
 def require_didit(seller, *, payment=False):
     require_identity_verification_enabled()
-    if (
-        not available(seller)
-        or not configured(payment=payment)
-        or (seller.country_code == "GH" and not settings.DIDIT_GH_WORKFLOW_ID)
-    ):
+    didit_configured = configured(payment=payment) if seller.country_code == "BR" else (
+        configured()
+        and bool(settings.DIDIT_GH_WORKFLOW_ID)
+        and (not payment or bool(settings.DIDIT_WEBHOOK_SECRET))
+    )
+    if not available(seller) or not didit_configured:
         raise ValidationError(
             "Identity verification is not available for your market yet."
         )
