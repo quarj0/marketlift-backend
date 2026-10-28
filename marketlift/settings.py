@@ -488,6 +488,9 @@ MARKETLIFT_IDENTITY_PROVIDER_READY = env_bool(
 DIDIT_API_KEY = env_text("DIDIT_API_KEY")
 DIDIT_WEBHOOK_SECRET = env_text("DIDIT_WEBHOOK_SECRET")
 DIDIT_TIER2_WORKFLOW_ID = env_text("DIDIT_TIER2_WORKFLOW_ID")
+DIDIT_GH_WORKFLOW_ID = env_text("DIDIT_GH_WORKFLOW_ID")
+# Ghana live identity capture is disabled until legal review/authorization.
+MARKETLIFT_GH_IDENTITY_LIVE_ENABLED = env_bool("MARKETLIFT_GH_IDENTITY_LIVE_ENABLED", False)
 DIDIT_ENVIRONMENT = env_text("DIDIT_ENVIRONMENT", "sandbox")
 
 # Stripe Connect is explicitly gated independently of seller subscriptions.
