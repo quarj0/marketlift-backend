@@ -46,7 +46,8 @@ def sync_paystack_transaction(self, reference: str):
             provider="paystack", reference=reference
         ).first()
     if not payment:
-        return {"ignored": True, "reason": "payment_not_found"}
+        from commerce.ghana_checkout import reconcile_ghana_charge
+        return {"commerce": reconcile_ghana_charge(reference)}
     result = provider.get_order(reference)
     sync_payment_from_provider(payment=payment, result=result)
     return {"payment_id": str(payment.id), "status": payment.status}
