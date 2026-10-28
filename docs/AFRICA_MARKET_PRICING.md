@@ -57,11 +57,16 @@ uv run python manage.py migrate --noinput
 # are missing: seed_marketplace_domain may refresh existing catalog benefits.
 # Preview. This is read-only.
 uv run python manage.py seed_africa_market_prices
-# Populate missing records for every African market.
+# Populate missing records for every African market in the isolated DEV DB.
 uv run python manage.py seed_africa_market_prices --apply
-# Or seed Ghana only while testing:
+# Validate complete active prices. Read-only; exits nonzero on missing prices.
+uv run python manage.py seed_africa_market_prices --verify
+# Or seed and verify Ghana only while testing:
 uv run python manage.py seed_africa_market_prices --country GH --apply
+uv run python manage.py seed_africa_market_prices --country GH --verify
 ```
+
+The command **refuses all price writes when `MARKETLIFT_ENV` is `production` / `prod`** (or any value other than `development`, `dev`, `staging`, `test`, `testing`). It must be run from the isolated DEV backend whose `DATABASE_URL` points to the *development Neon database*. An environment name alone cannot protect a mistakenly shared database URL; confirm the target DB before `--apply`. `--verify` and plain preview never write.
 
 Use `--apply --overwrite --country GH` **only** when intentionally replacing
 numeric prices in an existing market. Overwriting without an explicit `--country`
