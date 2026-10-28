@@ -67,7 +67,7 @@ def market_profile(request):
             )
             # Development may test Ghana's Didit session without declaring
             # the market NIA-authority ready for a public launch.
-            if profile.country_code == "GH" and not getattr(settings, "IS_PRODUCTION", False):
+            if (profile.country_code == "GH" and str(getattr(settings, "MARKETLIFT_ENV", "")).lower() in {"development", "dev", "staging", "test", "testing"}):
                 from verifications.didit import configured as didit_configured
                 identity_ready = bool(
                     settings.MARKETLIFT_IDENTITY_VERIFICATION_ENABLED
