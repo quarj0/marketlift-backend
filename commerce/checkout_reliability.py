@@ -14,6 +14,7 @@ from listings.models import Listing
 from .models import CommercePayment, Order, SellerPaymentAccount, Settlement, Shipment
 from .policy_models import ListingCommerceSettings
 from .providers.base import CommerceProviderError
+from .flags import commerce_provider_for_country
 from .services import (
     _snapshot_listing,
     _validate_checkout_replay,
@@ -141,8 +142,11 @@ def _create_or_get_local_checkout(
         account = SellerPaymentAccount.objects.select_for_update().get(
             seller=listing.seller
         )
-        if account.provider != "stripe" or not account.provider_recipient_id:
-            raise ValidationError("Seller Stripe account is not configured.")
+        provider_code = commerce_provider_for_country(listing.seller.country_code)
+        if account.provider != provider_code or not account.provider_recipient_id:
+            raise ValidationError("Seller payout account is not configured.")
+        if buyer.country_code != listing.seller.country_code:
+            raise ValidationError("Buyer and seller must be in the same marketplace country.")
 
         unit_price_cents = money_to_cents(listing.price)
         subtotal_cents = unit_price_cents * quantity
@@ -179,7 +183,7 @@ def _create_or_get_local_checkout(
             total_cents=total_cents,
             marketplace_fee_cents=marketplace_fee_cents,
             seller_proceeds_cents=seller_proceeds_cents,
-            currency="BRL",
+            currency="GHS" if provider_code == "paystack" else "BRL",
             shipping_address=normalized_address,
             listing_snapshot=_snapshot_listing(listing),
         )
@@ -199,7 +203,7 @@ def _create_or_get_local_checkout(
         )
         payment = CommercePayment.objects.create(
             order=order,
-            provider="stripe",
+            provider=provider_code,
             method=payment_method,
             amount_cents=total_cents,
             idempotency_key=scoped_key,
