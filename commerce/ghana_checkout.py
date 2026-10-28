@@ -197,6 +197,11 @@ def reconcile_ghana_refund(*, data: dict, event: str) -> bool:
             if int(data.get("amount") or 0) != order.total_cents:
                 return False
             finalize_order_refund(payment=locked, reason="Paystack confirmed refund")
+            from .models import Dispute
+            Dispute.objects.filter(order=order, status=Dispute.Status.OPEN).update(
+                status=Dispute.Status.RESOLVED_BUYER,
+                resolved_at=timezone.now(), updated_at=timezone.now(),
+            )
         elif event == "refund.failed":
             # Never release held money automatically after a failed refund:
             # an administrator must review the financial status.
