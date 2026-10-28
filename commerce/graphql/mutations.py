@@ -241,6 +241,34 @@ class CommerceMutation:
         )
 
     @strawberry.mutation
+    def refresh_my_order_payment(
+        self, info: strawberry.Info, order_id: strawberry.ID
+    ) -> OrderType:
+        """Buyer-requested status check; provider, not browser, decides outcome."""
+        from django.core.cache import cache
+        from commerce.checkout_reconciliation import reconcile_pending_checkout
+
+        user = require_user(info)
+        order = _order_for_buyer(user, order_id)
+        if order.status == Order.Status.PENDING_PAYMENT:
+            throttle_key = f"ml:checkout:refresh:{user.pk}:{order.pk}"
+            try:
+                allowed = cache.add(throttle_key, "1", timeout=20)
+            except Exception:
+                # If shared throttle storage fails, don't create unlimited
+                # synchronous upstream provider requests.
+                allowed = False
+            if allowed:
+                try:
+                    reconcile_pending_checkout(order.pk)
+                except CommerceProviderError as exc:
+                    raise _provider_error(exc) from exc
+                except ValidationError as exc:
+                    raise validation_error(exc, code="PAYMENT_STATUS_UNAVAILABLE") from exc
+        order.refresh_from_db()
+        return order_to_type(order, buyer_view=True)
+
+    @strawberry.mutation
     def mark_commerce_order_processing(
         self, info: strawberry.Info, order_id: strawberry.ID
     ) -> OrderType:
