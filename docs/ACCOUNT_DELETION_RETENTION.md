@@ -1,36 +1,97 @@
-# Account deletion requests and record retention
+# Account closure, recovery, and personal-data erasure
 
-## Separate actions
+**Marketlift policy agreed for all enabled markets:** deleting/closing a user account
+is **recoverable** and **does not itself authorize permanent erasure of personal
+information**. There is **no automatic personal-data purge 30/90 days after closure**.
+Purpose limitation, applicable privacy laws, statutory retention requirements and
+verified user privacy requests still govern what may lawfully be kept.
 
-- **Deactivate account** is reversible through authenticated support review. It disables access and hides listings; no data is erased.
-- **Request account deletion** is a distinct authenticated GraphQL mutation: `requestMyAccountDeletion(confirmation: "DELETE", currentPassword: "...")`. Password-based accounts must supply their current password. Passwordless OAuth accounts must already hold a valid authenticated browser session.
-- Account-deletion requests immediately disable login, hide public seller listings, clear optional public seller contact details and avatar/biography, disable notification/marketing preferences and browser push, and flush the current session.
-- The request is stored as `AccountDeletionRequest`. Administrator reactivation and password-reset emails are blocked while it remains outstanding. Queued email/push messages are suppressed after deactivation.\n- Existing Stripe auto-renewal is scheduled for cancellation at period-end through a retrying Celery task; an unavailable payment provider must be reviewed until it actually confirms cancellation. The request does not promise an immediate refund or terminate transactions already owed.
+## Three different actions
 
-## Retention review and legal holds
+1. **Temporary deactivation** (`deactivateMyAccount`). Disables access and hides
+   published listings; a staff member may reactivate after verifying the owner.
+   No user records are erased.
+2. **Delete/close my account (recoverable)** (`closeMyAccount`, confirmation
+   `DELETE` plus current password on password-based accounts). Logs out the
+   user, blocks sign-in, removes listings from public results, disables current
+   Web Push subscriptions, and preserves the original user, email, phone,
+   seller, listings, messages, profile, verification and transaction records.
+   A closed account's email/phone **remains reserved**, preventing another
+   person from taking over the same historical account. Existing recurring
+   Stripe subscription renewal is cancelled at period end with retry; already
+   earned buyer/seller obligations are unaffected. No automatic erasure job
+   runs for these accounts.
+3. **Request permanent personal-data erasure** (legacy-named
+   `requestMyAccountDeletion`, confirmation `DELETE`; UI explicitly labels
+   it as a *separate erasure request*). Disables account access, public contact
+   details and optional marketing/public profile; stores `AccountDeletionRequest`
+   and starts a privacy review. The review identifies data that can lawfully be
+   erased/anonymized and records that must remain due to payment, fraud,
+   disputes, regulatory requirements, backup obligations or legal holds. It
+   **does not claim deletion has already taken place**. If the account has
+   previously been closed, users can request erasure via verified support.
 
-The new deletion request is **not** proof that the person's personal data has been erased. Marketlift's relational data includes legally and operationally sensitive payment and payout ledgers, marketplace orders, conversations (with another party), case reports, identity-verification evidence, immutable security audit events, and object storage held by Marketlift or service providers.
+## Recover a closed account
 
-The daily Celery review task `accounts.tasks.review_due_account_deletions` examines due requests and moves them to `review_required`. It stores only categorical retention flags (orders, payments, unsettled funds, disputes, subscriptions, open support cases, identity verification, conversations and uploads), not record content. **It never deletes financial data or media or marks an account "fully deleted".**
+The public API is **not** the ordinary password reset endpoint:
 
-A privacy reviewer must decide purpose-specific retention, verify applicable LGPD / Ghana and other local law, resolve any payment/provider subscriptions and disputes, arrange deletion/anonymization of unnecessary personal data and associated R2 objects, account for backup lifecycle, and record the external-provider outcomes before considering the data-subject request satisfied. No universal 30-day/5-year retention or blanket erasure rule is assumed.
+- `POST /api/v1/auth/account-recovery/request/` with
+  `{"email":"example@example.com"}`. Always returns a generic response,
+  even when the account doesn't exist, is open, suspended or has an erasure
+  request. Only an owner-closed account with a previously verified email gets
+  the six-digit code. Requests are throttled by IP and hashed email identifier.
+- `POST /api/v1/auth/account-recovery/confirm/` with
+  `{"email":"example@example.com","code":"123456"}`. Each code expires after
+  **15 minutes**, is stored as an HMAC digest, has at most **five attempts**,
+  and is single-use. Successful confirmation restores the **same** account
+  (no new user, seller, listing or payment IDs). It does not automatically sign
+  in the browser. The customer signs in with the existing password or Google
+  identity.
+- New browser push subscriptions must be deliberately re-enabled by the user.
+  Closed recurring Stripe subscriptions do not automatically renew upon
+  recovery. Staff cannot bypass owner-email verification for closed accounts.
+- Suspended, staff/admin, unverified registration and personal-data erasure
+  accounts cannot self-recover through this endpoint. Such cases require
+  appropriate verified support/privacy procedures.
 
-Existing approvals, dispute decisions, chargebacks and security audit evidence must not be rewritten as if they never happened. Releasing the account's email/phone for a different registrant requires a separate, verified erasure completion workflow; don't perform that automatically on request.
+The recovery-code **15-minute validity is not an account-data retention
+deadline**. An owner may request recovery later while the account and its
+records lawfully exist; retention of specific data remains subject to applicable
+privacy rights and legal duties.
 
-## Configuration and deployment
+## Scheduled tasks and retention safeguards
 
-- `MARKETLIFT_ACCOUNT_DELETION_REVIEW_DAYS`: delay (0–365 days) before the daily triage task changes a request from `requested` to `review_required`; **defaults to 0** so review is queued promptly. This delay is *not* a legal deletion deadline.
-- Backend migration: `uv run python manage.py migrate --noinput`.
-- Run worker and Celery Beat so `accounts.tasks.review_due_account_deletions` can execute daily.\n- `accounts.tasks.stop_recurring_billing_for_deletion` is queued immediately after the request; `accounts.tasks.recover_deletion_subscription_cancellations` retries eligible unconfirmed Stripe cancellations every 15 minutes.
-- Django Admin → Accounts → Account deletion requests is read-only. Follow a verified, documented privacy-case process outside this read-only screen to carry out the actual erasure and lawful holds.
+- `accounts.tasks.recover_closed_account_subscription_cancellations` every
+  15 minutes retries unconfirmed recurring Stripe cancellations for owner-closed
+  Brazil seller accounts. Ghana Paystack plans are one-time charges; no Stripe
+  cancellation is created for them.
+- `MARKETLIFT_ACCOUNT_DELETION_REVIEW_DAYS` (default 0) changes only the
+  delay before **explicit erasure requests** enter review. It is **not** an
+  automatic deletion timer and does **not** govern recoverable closures.
+- `accounts.tasks.review_due_account_deletions` classifies explicit erasure
+  requests into categorical record-hold reasons. It **never** deletes the User
+  row, orders, identity evidence, conversation records or R2 objects.
+- The privacy reviewer must record decisions/authorizations and resolve legal
+  holds and external provider deletion before claiming erasure completion.
+  No default cross-country five-year or 30-day expiry is invented.
+- If a user already closed their account, a separately authenticated privacy
+  support request is the current path for initiating erasure.
 
-No special public domain or new payment-provider setting is required for this workflow. Do not enable this UI on a shared production database until migration and backend/frontend are deployed together.
-
-## Tests
+## Deploy and test (dev before production)
 
 ```bash
+uv run python manage.py migrate --noinput
 uv run python manage.py check
-uv run python manage.py test accounts.tests_deletion_retention accounts.tests_deactivation_lifecycle
+uv run python manage.py test \
+  accounts.tests_recoverable_closure \
+  accounts.tests_deletion_retention \
+  accounts.tests_deactivation_lifecycle
 ```
 
-Test with a password account, passwordless Google session, suspended account, seller with active listings, pending paid order, and historical provider records. Verify sign-in stays rejected after a request and that public listings are hidden. No destructive database or external object-storage erasure is attempted by these tests.
+Deploy the backend before the frontend's new mutations and recovery pages.
+Restart Celery workers and Beat after deploying the backend. The new recovery
+workflow requires the existing email provider (`DEFAULT_FROM_EMAIL` / Resend)
+to send codes; there is no new recovery secret or purge timer environment
+variable. SMTP/delivery acceptance and real provider cancellation must be
+verified in dev. No tests here prove live email delivery, external erasure or
+third-party provider cancellation.
