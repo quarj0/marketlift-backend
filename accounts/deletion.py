@@ -96,6 +96,14 @@ def request_account_deletion(*, user, confirmation: str, current_password: str =
             metadata={"deletion_request_id": str(row.pk)},
             request=None,  # Do not add the requester's IP/user-agent to this event.
         )
+    # Queue cancellation of any recurring provider subscription. If the broker
+    # is unavailable, scheduled recovery will retry; no cancellation is
+    # represented as complete until Stripe confirms it.
+    from accounts.tasks import stop_recurring_billing_for_deletion
+    transaction.on_commit(
+        lambda: stop_recurring_billing_for_deletion.delay(str(row.pk)),
+        robust=True,
+    )
     # Drop the authenticated browser session after the transaction commits.
     if request is not None and hasattr(request, "session"):
         request.session.flush()
