@@ -50,8 +50,14 @@ def reactivate_account(*, user, actor, reason: str, request=None):
     reason = (reason or "").strip()
     if not reason:
         raise ValidationError({"reason": "A reactivation reason is required."})
-    if user.is_active and user.suspended_at is None:
+    if user.is_active and user.suspended_at is None and user.deactivated_at is None:
         return user
+    if user.suspended_at is None and user.deactivated_at is None:
+        # A new account awaiting its first inbox verification must not be
+        # activated via the support/admin recovery path.
+        raise ValidationError(
+            "This account is awaiting email verification, not reactivation."
+        )
 
     previous_reason = user.suspension_reason
     user.is_active = True
