@@ -155,24 +155,16 @@ def _fail_pending_payment(
     cancelled: bool = False,
     message: str = "",
 ) -> None:
-    if payment.status != CommercePayment.Status.PENDING:
-        return
-    payment.status = (
-        CommercePayment.Status.CANCELLED
-        if cancelled
-        else CommercePayment.Status.FAILED
-    )
-    payment.provider_status = status
-    payment.failure_message = message[:1000]
-    payment.save(
-        update_fields=(
-            "status",
-            "provider_status",
-            "failure_message",
-            "updated_at",
+    from .checkout_reconciliation import close_unpaid_checkout
+
+    # Previously only the payment was failed; the order stayed
+    # PENDING_PAYMENT and the session link was still displayed forever.
+    if close_unpaid_checkout(
+        payment_id=payment.pk, status=status, expired=cancelled,
+    ) and message:
+        CommercePayment.objects.filter(pk=payment.pk).update(
+            failure_message=message[:1000], updated_at=timezone.now(),
         )
-    )
-    _restore_order_stock(payment)
 
 
 def _sync_connect_account(data: dict) -> None:
