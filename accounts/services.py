@@ -142,8 +142,20 @@ def update_profile(*, user, data, avatar_upload=None, request=None):
             user.phone_verified_at = None
         data["phone"] = phone
 
+    country_changed = False
     if "country_code" in data and data["country_code"] is not None:
         data["country_code"] = normalize_enabled_country_code(data["country_code"])
+        country_changed = data["country_code"] != user.country_code
+        if country_changed and hasattr(user, "seller_profile"):
+            # Seller inventory, payouts and KYC belong to the original market.
+            # Re-labelling only the user would silently split that account
+            # from its seller/payment country and weaken payment controls.
+            raise ValidationError({
+                "countryCode": (
+                    "Your seller market is already assigned. Contact support "
+                    "to transfer your seller account to another country."
+                )
+            })
 
     location_keys = {"country_code", "state", "state_code", "city", "district"}
     if location_keys.intersection(data):
@@ -195,6 +207,14 @@ def update_profile(*, user, data, avatar_upload=None, request=None):
 
     user.full_clean(exclude=("password",))
     user.save()
+
+    if country_changed:
+        # Currency is read-only in account settings; keep it aligned with
+        # the successfully saved country rather than the old registration.
+        account_settings = AccountSettings.objects.filter(user=user).first()
+        if account_settings:
+            account_settings.currency = profile_for_country_code(user.country_code).currency
+            account_settings.save(update_fields=("currency", "updated_at"))
 
     if email_changed:
         from .auth_services import create_email_verification
