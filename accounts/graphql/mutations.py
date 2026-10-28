@@ -140,6 +140,27 @@ class AccountMutation:
             raise validation_error(exc, code="ACCOUNT_VALIDATION_ERROR")
 
     @strawberry.mutation
+    def request_my_account_deletion(
+        self,
+        info: strawberry.Info,
+        confirmation: str,
+        current_password: str = "",
+    ) -> bool:
+        """Start an erasure request, not a reversible account deactivation."""
+        from accounts.deletion import request_account_deletion
+
+        try:
+            request_account_deletion(
+                user=require_user(info),
+                confirmation=confirmation,
+                current_password=current_password,
+                request=request_from_info(info),
+            )
+            return True
+        except ValidationError as exc:
+            raise validation_error(exc, code="ACCOUNT_DELETION_VALIDATION_ERROR") from exc
+
+    @strawberry.mutation
     def suspend_account(
         self,
         info: strawberry.Info,
