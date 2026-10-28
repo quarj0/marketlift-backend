@@ -6,6 +6,7 @@ from strawberry.scalars import JSON
 
 @strawberry.type
 class ListingCommerceType:
+    currency: str
     mode: str
     checkout_enabled: bool
     seller_checkout_enabled: bool

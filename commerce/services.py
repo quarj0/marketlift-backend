@@ -148,6 +148,7 @@ def listing_commerce_state(listing: Listing) -> dict:
         reasons.append("no_fulfillment_method")
 
     return {
+        "currency": "GHS" if listing.seller.country_code == "GH" else "BRL",
         "mode": policy.mode,
         "checkout_enabled": not reasons,
         "seller_checkout_enabled": bool(config and config.checkout_enabled),
