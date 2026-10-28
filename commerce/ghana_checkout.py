@@ -184,8 +184,12 @@ def reconcile_ghana_refund(*, data: dict, event: str) -> bool:
     payment = CommercePayment.objects.filter(
         provider="paystack", order__currency="GHS",
     ).filter(payment_filter).first()
-    if not payment or not transaction_id and not reference:
+    if not payment:
         return False
+    if data.get("id") is not None:
+        saved_refund = str((payment.checkout_data or {}).get("refund_id") or "")
+        if saved_refund and str(data.get("id")) != saved_refund:
+            return False
     with transaction.atomic():
         locked = CommercePayment.objects.select_for_update().get(pk=payment.pk)
         order = Order.objects.select_for_update().get(pk=locked.order_id)
