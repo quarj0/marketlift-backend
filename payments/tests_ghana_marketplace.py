@@ -277,7 +277,7 @@ class GhanaCommerceTests(TestCase):
             self.checkout()
         api_cls.assert_not_called()
         self.assertEqual(
-            self.listing.commerce_settings.stock_quantity, 3
+            ListingCommerceSettings.objects.get(listing=self.listing).stock_quantity, 3
         )
 
     @patch("commerce.ghana_checkout.GhanaPaystackClient")
