@@ -38,6 +38,14 @@ class VerificationQuery:
         )
         if seller.country_code == "GH":
             enabled = bool(enabled and settings.DIDIT_GH_WORKFLOW_ID)
+            if (
+                str(getattr(settings, "MARKETLIFT_ENV", "")).lower()
+                in {"production", "prod"}
+                and not getattr(settings, "MARKETLIFT_GH_IDENTITY_LIVE_ENABLED", False)
+            ):
+                # Match the service's regulatory gate: don't advertise a
+                # verification button that backend operations will reject.
+                enabled = False
         can_check_payments = (
             configured(payment=True) if seller.country_code == "BR" else
             configured() and bool(settings.DIDIT_GH_WORKFLOW_ID) and bool(settings.DIDIT_WEBHOOK_SECRET)
