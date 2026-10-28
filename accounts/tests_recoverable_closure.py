@@ -8,7 +8,7 @@ from django.core.exceptions import ValidationError
 from django.test import TestCase
 from django.utils import timezone
 
-from accounts.deletion import request_account_deletion
+from accounts.deletion import request_account_deletion, review_due_account_deletions
 from accounts.models import (
     AccountDeletionRequest, AccountRecoveryChallenge, User,
 )
@@ -17,6 +17,8 @@ from accounts.recovery import (
     confirm_account_recovery,
 )
 from sellers.models import SellerProfile
+from accounts.services import reactivate_account
+from datetime import timedelta
 
 
 class RecoverableClosureTests(TestCase):
@@ -129,6 +131,46 @@ class RecoverableClosureTests(TestCase):
             request_account_recovery(identifier=user.email)
         code = re.search(r"\b[0-9]{6}\b", mail.call_args.args[1]).group(0)
         self.assertTrue(confirm_account_recovery(identifier=user.email, code=code))
+
+    def test_staff_cannot_restore_closed_account_without_owner_email_proof(self):
+        self.close()
+        admin = User.objects.create_superuser(
+            email="verified-staff@example.com", full_name="Staff",
+            password="ValidStrongPassword123!",
+        )
+        self.user.refresh_from_db()
+        with self.assertRaisesMessage(ValidationError, "verified email recovery"):
+            reactivate_account(user=self.user, actor=admin, reason="Support request")
+        self.assertFalse(User.objects.get(pk=self.user.pk).is_active)
+
+    def test_expired_code_and_suspension_cannot_restore_account(self):
+        self.close()
+        with patch("accounts.recovery.send_mail") as mail:
+            request_account_recovery(identifier=self.user.email)
+        code = re.search(r"\\b[0-9]{6}\\b", mail.call_args.args[1]).group(0)
+        AccountRecoveryChallenge.objects.filter(user=self.user).update(
+            expires_at=timezone.now() - timedelta(minutes=1),
+        )
+        with self.assertRaises(ValidationError):
+            confirm_account_recovery(identifier=self.user.email, code=code)
+        self.user.refresh_from_db()
+        self.user.suspended_at = timezone.now()
+        self.user.save(update_fields=("suspended_at", "updated_at"))
+        with patch("accounts.recovery.send_mail") as mail:
+            request_account_recovery(identifier=self.user.email)
+        mail.assert_not_called()
+        self.assertFalse(User.objects.get(pk=self.user.pk).is_active)
+
+    def test_erasure_review_never_automatically_reviews_closed_account(self):
+        self.close()
+        self.assertEqual(review_due_account_deletions()["reviewed"], 0)
+        self.assertFalse(AccountDeletionRequest.objects.exists())
+
+    def test_closure_queues_billing_cancellation_only_after_commit(self):
+        with patch("accounts.tasks.stop_recurring_billing_for_closed_account.delay") as enqueue:
+            with self.captureOnCommitCallbacks(execute=True):
+                self.close()
+        enqueue.assert_called_once_with(str(self.user.pk))
 
     def test_owner_closure_graphql_signs_out_browser(self):
         self.client.force_login(self.user)
