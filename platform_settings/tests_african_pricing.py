@@ -55,6 +55,14 @@ class AfricanPriceCatalogTests(TestCase):
 
     def test_all_african_prices_seeded_without_enabling_countries(self):
         initial_flags = dict(Market.objects.values_list("code", "is_enabled"))
+        brazil_plan_rows = list(
+            SellerPlanMarketPrice.objects.filter(market__code="BR")
+            .values_list("plan_id", "monthly_price", "yearly_price", "active")
+        )
+        brazil_promotion_rows = list(
+            PromotionProductMarketPrice.objects.filter(market__code="BR")
+            .values_list("product_id", "price", "active")
+        )
         result = self._seed()
         for code, prices in MARKET_PRICE_CATALOG.items():
             market = Market.objects.get(code=code)
@@ -83,6 +91,20 @@ class AfricanPriceCatalogTests(TestCase):
         self.assertEqual(
             initial_flags,
             dict(Market.objects.values_list("code", "is_enabled")),
+        )
+        self.assertEqual(
+            brazil_plan_rows,
+            list(
+                SellerPlanMarketPrice.objects.filter(market__code="BR")
+                .values_list("plan_id", "monthly_price", "yearly_price", "active")
+            ),
+        )
+        self.assertEqual(
+            brazil_promotion_rows,
+            list(
+                PromotionProductMarketPrice.objects.filter(market__code="BR")
+                .values_list("product_id", "price", "active")
+            ),
         )
 
     def test_prices_never_override_admin_values_or_disabled_rows(self):
@@ -124,6 +146,22 @@ class AfricanPriceCatalogTests(TestCase):
                 market__code="NG", plan__code="pro"
             ).exists()
         )
+
+    def test_bootstrap_catalog_preserves_admin_plan_features(self):
+        basic = SellerPlan.objects.get(code="basic")
+        basic.features = ["Admin-customized benefits"]
+        basic.save(update_fields=("features", "updated_at"))
+        featured = PromotionProduct.objects.get(code="featured")
+        featured.description = "Admin-customized promotion"
+        featured.save(update_fields=("description", "updated_at"))
+        call_command(
+            "seed_market_prices", "--market", "GH",
+            "--apply", "--bootstrap-catalog", stdout=StringIO(),
+        )
+        basic.refresh_from_db()
+        featured.refresh_from_db()
+        self.assertEqual(basic.features, ["Admin-customized benefits"])
+        self.assertEqual(featured.description, "Admin-customized promotion")
 
     def test_yearly_prices_are_ten_months_and_xof_whole_units(self):
         for code, catalog in MARKET_PRICE_CATALOG.items():
