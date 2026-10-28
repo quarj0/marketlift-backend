@@ -163,6 +163,38 @@ class AccountSettings(UUIDTimeStampedModel):
         return f"Settings for {self.user_id}"
 
 
+class AccountDeletionRequest(UUIDTimeStampedModel):
+    """Privacy-erasure request; distinct from reversible account deactivation.
+
+    A privacy reviewer must resolve retention obligations before completion.
+    Never convert this record into a claim that external files or payment
+    provider records have been deleted automatically.
+    """
+
+    class Status(models.TextChoices):
+        REQUESTED = "requested", "Requested"
+        REVIEW_REQUIRED = "review_required", "Retention review required"
+
+    user = models.OneToOneField(
+        User, on_delete=models.PROTECT, related_name="deletion_request"
+    )
+    status = models.CharField(
+        max_length=20, choices=Status.choices,
+        default=Status.REQUESTED, db_index=True,
+    )
+    requested_at = models.DateTimeField()
+    review_after = models.DateTimeField(db_index=True)
+    review_started_at = models.DateTimeField(null=True, blank=True)
+    # Categorical reasons only: no IDs, documents, personal names or messages.
+    retention_reasons = models.JSONField(default=list, blank=True)
+
+    class Meta:
+        ordering = ("requested_at",)
+
+    def __str__(self) -> str:
+        return f"Deletion request {self.pk} ({self.status})"
+
+
 class EmailVerificationChallenge(UUIDTimeStampedModel):
     user = models.ForeignKey(
         User, on_delete=models.CASCADE, related_name="email_verification_challenges"

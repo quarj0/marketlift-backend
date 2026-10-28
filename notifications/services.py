@@ -29,6 +29,8 @@ def _safe_href(value: str, *, fallback: str = "/notifications") -> str:
 
 
 def push_enabled_for_notification(item: Notification) -> bool:
+    if not item.user.is_active or item.user.deactivated_at:
+        return False
     # Admin operational alerts belong to the administrator console, which does
     # not register marketplace PWA subscriptions.
     if (item.data or {}).get("adminOperational"):
