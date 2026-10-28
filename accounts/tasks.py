@@ -42,7 +42,13 @@ def recover_deletion_subscription_cancellations():
 
     pending = AccountDeletionRequest.objects.filter(
         user__seller_profile__country_code="BR",
-    ).order_by("created_at").values_list("pk", flat=True)[:100]
+        user__seller_profile__subscriptions__status__in=["active", "past_due"],
+        user__seller_profile__subscriptions__cancel_at_period_end=False,
+    ).exclude(
+        user__seller_profile__subscriptions__provider_subscription_id=""
+    ).exclude(
+        user__seller_profile__subscriptions__provider_subscription_id__isnull=True
+    ).order_by("created_at").values_list("pk", flat=True).distinct()[:100]
     queued = 0
     for pk in pending:
         stop_recurring_billing_for_deletion.delay(str(pk))
