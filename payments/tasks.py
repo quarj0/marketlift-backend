@@ -170,3 +170,11 @@ def reconcile_pending_ghana_money():
         except Exception:
             continue
     return {"reconciled": done}
+
+
+@shared_task(name="payments.tasks.reconcile_pending_commerce_checkouts")
+def reconcile_pending_commerce_checkouts():
+    """Backfill missed Stripe/Paystack checkout events and old stuck order rows."""
+    from commerce.checkout_reconciliation import reconcile_stale_checkouts
+
+    return reconcile_stale_checkouts(limit=40)
