@@ -23,6 +23,15 @@ def ghana_paystack_commerce_ready() -> bool:
         and bool(getattr(settings, "MARKETLIFT_GH_COMMERCE_ENABLED", False))
         and bool(getattr(settings, "PAYSTACK_SECRET_KEY", ""))
         and bool(getattr(settings, "MARKETLIFT_PAYMENTS_ENABLED", False))
+        and (
+            str(getattr(settings, "MARKETLIFT_ENV", "")).lower() not in {"production", "prod"}
+            or (
+                bool(getattr(settings, "MARKETLIFT_GH_IDENTITY_LIVE_ENABLED", False))
+                and bool(getattr(settings, "DIDIT_GH_WORKFLOW_ID", ""))
+                and bool(getattr(settings, "DIDIT_WEBHOOK_SECRET", ""))
+                and str(getattr(settings, "DIDIT_ENVIRONMENT", "")) == "live"
+            )
+        )
     )
 
 
