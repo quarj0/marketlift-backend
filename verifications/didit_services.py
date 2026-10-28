@@ -49,10 +49,11 @@ def _sandbox_mode():
 
 def require_didit(seller, *, payment=False):
     require_identity_verification_enabled()
-    didit_configured = configured(payment=payment) if seller.country_code == "BR" else (
-        configured()
-        and bool(settings.DIDIT_GH_WORKFLOW_ID)
-        and (not payment or bool(settings.DIDIT_WEBHOOK_SECRET))
+    didit_configured = configured(
+        payment=payment, country_code=seller.country_code
+    ) and (
+        seller.country_code != "GH"
+        or bool(settings.DIDIT_GH_WORKFLOW_ID)
     )
     if not available(seller) or not didit_configured:
         raise ValidationError(
