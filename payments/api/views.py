@@ -47,11 +47,9 @@ class PaystackWebhookView(APIView):
     permission_classes = [AllowAny]
 
     def post(self, request):
-        if not getattr(settings, "MARKETLIFT_PAYMENTS_ENABLED", False):
-            return Response({"detail": "Payments are not available yet."}, status=503)
-        if not payment_provider_enabled("paystack"):
-            return Response({"detail": "Paystack is not enabled."}, status=404)
-
+        # Signed callbacks for already-accepted payments, refunds and payouts
+        # must remain receivable even when new checkout is paused. Never
+        # unconditionally reject reconciliation during a financial incident.
         secret = getattr(settings, "PAYSTACK_SECRET_KEY", "")
         if not valid_paystack_signature(
             body=request.body,
