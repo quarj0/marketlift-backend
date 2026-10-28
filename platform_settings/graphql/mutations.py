@@ -266,9 +266,16 @@ class PlatformSettingsMutation:
         info: strawberry.Info,
         market_code: str,
         overwrite: bool = False,
+        reason: str = "",
     ) -> AfricaPricePresetApplicationType:
         """Fill missing Africa prices; an explicit overwrite edits numeric values only."""
         staff = require_staff(info, roles={"admin", "finance"})
+        reason = (reason or "").strip()
+        if overwrite and len(reason) < 5:
+            raise validation_error(
+                ValidationError("Explain why existing prices must be replaced (5 characters minimum)."),
+                code="MARKET_PRICE_PRESET_VALIDATION_ERROR",
+            )
         try:
             result = apply_africa_price_preset(code=market_code, overwrite=overwrite)
         except ValidationError as exc:
@@ -282,6 +289,7 @@ class PlatformSettingsMutation:
             target_label=f"{market.country_name} ({market.code})",
             metadata={
                 "overwrite": overwrite,
+                "reason": reason if overwrite else "",
                 "created": result.created,
                 "updated": result.updated,
                 "preserved": result.preserved,
