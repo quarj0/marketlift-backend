@@ -60,8 +60,11 @@ def process_ghana_paystack_event(*, event: str, data: dict) -> str:
     else:
         # Dispute creates a hold immediately. Resolving provider disputes
         # requires manual financial review; no automatic seller withdrawal.
-        reference = str(data.get("reference") or data.get("transaction_reference") or "")
-        charge_id = str(data.get("id") or "")
+        transaction_data = data.get("transaction") or {}
+        reference = str(data.get("reference") or data.get("transaction_reference") or (
+            transaction_data.get("reference") if isinstance(transaction_data, dict) else ""
+        ) or "")
+        charge_id = str(transaction_data.get("id") if isinstance(transaction_data, dict) else transaction_data or "")
         with transaction.atomic():
             payment = CommercePayment.objects.select_for_update().filter(
                 provider="paystack", order__currency="GHS",
