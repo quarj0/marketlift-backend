@@ -97,11 +97,27 @@ def identity_provider_readiness(market: Market) -> tuple[bool, str]:
     if provider == "didit":
         from verifications.didit import configured
 
-        if market.code != "BR":
+        if market.code == "GH":
+            if (
+                not configured()
+                or not getattr(settings, "DIDIT_GH_WORKFLOW_ID", "")
+                or not getattr(settings, "DIDIT_WEBHOOK_SECRET", "")
+            ):
+                return (
+                    False,
+                    "Configure Didit API access, the Ghana hosted workflow, webhook signing secret and live mode.",
+                )
+            if not getattr(settings, "MARKETLIFT_GH_IDENTITY_LIVE_ENABLED", False):
+                return (
+                    False,
+                    "Didit Ghana sessions are configured, but NIA-authoritative biometric verification and the production compliance review have not been approved.",
+                )
             return (
-                False,
-                "Didit two-tier verification is currently configured for Brazil only.",
+                True,
+                "Didit Ghana workflow is configured and the production compliance gate is enabled; validate live results before launch.",
             )
+        if market.code != "BR":
+            return False, "Didit two-tier verification is not configured for this market."
         if not configured(payment=True):
             return (
                 False,
