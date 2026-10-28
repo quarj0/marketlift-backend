@@ -64,7 +64,8 @@ uv run python manage.py seed_africa_market_prices --country GH --apply
 ```
 
 Use `--apply --overwrite --country GH` **only** when intentionally replacing
-numeric prices in an existing market. No command changes an existing `active`
+numeric prices in an existing market. Overwriting without an explicit `--country`
+is refused, and seeding refuses mismatched market currencies before writing. No command changes an existing `active`
 setting, the default market, the identity or payment provider, or a country's
 enabled status. Existing manual/admin prices are preserved in normal `--apply`
 mode. No database migration is required for the command.
