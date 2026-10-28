@@ -101,6 +101,24 @@ class GhanaDiditTest(TestCase):
         self.assertFalse(self.seller.verified)
         self.assertFalse(self.seller.payment_verified)
 
+    @override_settings(
+        MARKETLIFT_ENV="production",
+        MARKETLIFT_GH_IDENTITY_LIVE_ENABLED=False,
+    )
+    def test_ghana_prod_gate_disables_verification_buttons_not_just_mutations(self):
+        self.client.force_login(self.user)
+        with patch("verifications.didit_services.available", return_value=True):
+            result = self.client.post(
+                "/graphql/",
+                data='{"query":"query { sellerVerificationOverview { detailsAvailable paymentsAvailable paymentIdentityVerified } }"}',
+                content_type="application/json",
+            ).json()
+        self.assertNotIn("errors", result)
+        overview = result["data"]["sellerVerificationOverview"]
+        self.assertFalse(overview["detailsAvailable"])
+        self.assertFalse(overview["paymentsAvailable"])
+        self.assertFalse(overview["paymentIdentityVerified"])
+
     def test_consent_is_required_before_gh_hosted_flow(self):
         with patch("verifications.didit_services.available", return_value=True):
             with self.assertRaises(ValidationError):
