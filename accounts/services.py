@@ -58,6 +58,12 @@ def reactivate_account(*, user, actor, reason: str, request=None):
         raise ValidationError(
             "This account is awaiting email verification, not reactivation."
         )
+    if not user.email_verified_at:
+        # Even a pending registration that was subsequently suspended must
+        # complete inbox ownership proof before any account can be restored.
+        raise ValidationError(
+            "Verify the account email before restoring account access."
+        )
 
     previous_reason = user.suspension_reason
     user.is_active = True
