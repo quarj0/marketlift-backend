@@ -156,3 +156,18 @@ class AccountDeletionRequestTests(TestCase):
             with self.captureOnCommitCallbacks(execute=True):
                 row = self._request()
         enqueue.assert_called_once_with(str(row.pk))
+
+    def test_queued_email_and_push_stay_disabled_after_erasure_request(self):
+        from notifications.models import Notification
+        from notifications.tasks import _email_enabled
+        from notifications.services import push_enabled_for_notification
+
+        notification = Notification.objects.create(
+            user=self.user, notification_type="payment",
+            title="Payment update", body="Existing queued item",
+        )
+        self._request()
+        self.user.refresh_from_db()
+        notification.refresh_from_db()
+        self.assertFalse(_email_enabled(notification))
+        self.assertFalse(push_enabled_for_notification(notification))
