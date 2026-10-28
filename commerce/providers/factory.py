@@ -1,13 +1,16 @@
 from django.conf import settings
 
 from .stripe import StripeCommerceProvider
+from .paystack import PaystackCommerceProvider
 
 
-def get_commerce_provider():
-    provider = getattr(settings, "MARKETLIFT_COMMERCE_PROVIDER", "stripe").strip().lower()
-    if provider != "stripe":
-        raise RuntimeError(
-            f"Unsupported commerce provider: {provider}. "
-            "Marketlift marketplace commerce uses Stripe Connect."
-        )
-    return StripeCommerceProvider()
+def get_commerce_provider(*, country_code: str | None = None):
+    country = str(country_code or "").upper()
+    if country == "GH":
+        return PaystackCommerceProvider()
+    if country == "BR":
+        return StripeCommerceProvider()
+    # Preserve the older default for Stripe-only callers and existing tests.
+    if not country and getattr(settings, "MARKETLIFT_COMMERCE_PROVIDER", "stripe") == "stripe":
+        return StripeCommerceProvider()
+    raise RuntimeError("Marketplace commerce provider is not configured for this country.")
