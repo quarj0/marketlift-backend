@@ -186,7 +186,7 @@ class CommerceQuery:
                 subtotal_cents=subtotal_cents,
                 shipping_amount_cents=shipping_amount_cents,
                 total_cents=subtotal_cents + shipping_amount_cents,
-                currency="BRL",
+                currency="GHS" if listing.seller.country_code == "GH" else "BRL",
             )
         except ValidationError as exc:
             raise validation_error(exc, code="CHECKOUT_QUOTE_VALIDATION_ERROR") from exc
