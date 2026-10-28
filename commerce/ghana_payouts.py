@@ -106,6 +106,40 @@ def _finish_transfer(reference: str, *, successful: bool) -> int:
             payout_idempotency_key=reference,
         )
     )
+    # A previously successful transfer can later be reversed by Paystack.
+    # Restore balances with an auditable reversal ledger entry, never leave
+    # returned funds permanently displayed as paid.
+    if not successful:
+        reversed_rows = list(
+            Settlement.objects.select_for_update().select_related("order", "seller")
+            .filter(
+                seller__country_code="GH",
+                status=Settlement.Status.PAID,
+                payout_idempotency_key=reference,
+                provider_transfer_id=reference,
+            )
+        )
+        for settlement in reversed_rows:
+            LedgerEntry.objects.get_or_create(
+                order=settlement.order,
+                seller=settlement.seller,
+                kind=LedgerEntry.Kind.SELLER_PAYOUT,
+                provider_reference=f"reversal:{reference}",
+                defaults={
+                    "amount_cents": settlement.amount_cents,
+                    "currency": settlement.order.currency,
+                    "metadata": {"provider": "paystack", "reversal_of": reference},
+                },
+            )
+            risky = settlement.order.status in {
+                Order.Status.REFUNDED, Order.Status.REFUND_PENDING, Order.Status.DISPUTED
+            }
+            settlement.status = Settlement.Status.BLOCKED if risky else Settlement.Status.AVAILABLE
+            settlement.paid_at = None
+            settlement.payout_requested_at = None
+            settlement.payout_idempotency_key = ""
+            settlement.provider_transfer_id = ""
+            settlement.save()
     completed = 0
     for row in rows:
         if successful:
