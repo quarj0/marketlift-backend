@@ -65,6 +65,17 @@ def market_profile(request):
                 getattr(settings, "MARKETLIFT_IDENTITY_VERIFICATION_ENABLED", False)
                 and identity_provider_ready
             )
+            # Development may test Ghana's Didit session without declaring
+            # the market NIA-authority ready for a public launch.
+            if profile.country_code == "GH" and not getattr(settings, "IS_PRODUCTION", False):
+                from verifications.didit import configured as didit_configured
+                identity_ready = bool(
+                    settings.MARKETLIFT_IDENTITY_VERIFICATION_ENABLED
+                    and row.identity_provider == "didit"
+                    and didit_configured()
+                    and settings.DIDIT_GH_WORKFLOW_ID
+                    and settings.DIDIT_WEBHOOK_SECRET
+                )
         from commerce.flags import commerce_ready_for_country
         payload["commerceEnabled"] = commerce_ready_for_country(profile.country_code)
         payload["paymentsEnabled"] = payment_ready
