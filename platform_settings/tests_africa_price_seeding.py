@@ -132,3 +132,20 @@ class AfricaPriceSeedingTests(TestCase):
     def test_overwrite_requires_apply(self):
         with self.assertRaises(CommandError):
             self._seed("--overwrite", "--country", "GH")
+
+    def test_overwrite_requires_explicit_market(self):
+        with self.assertRaises(CommandError):
+            self._seed("--apply", "--overwrite")
+
+    def test_currency_mismatch_fails_before_writing_any_market_prices(self):
+        gh = Market.objects.get(code="GH")
+        gh.currency = "BRL"
+        gh.save(update_fields=("currency", "updated_at"))
+        with self.assertRaises(CommandError):
+            self._seed("--apply", "--country", "GH", "--country", "NG")
+        self.assertFalse(
+            SellerPlanMarketPrice.objects.filter(market__code__in=["GH", "NG"]).exists()
+        )
+        self.assertFalse(
+            PromotionProductMarketPrice.objects.filter(market__code__in=["GH", "NG"]).exists()
+        )
