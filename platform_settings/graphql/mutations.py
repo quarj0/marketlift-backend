@@ -9,6 +9,7 @@ from marketlift.graphql.errors import not_found_error, validation_error
 from marketlift.markets.profiles import get_market_profile
 from payments.models import Payment
 from platform_settings.readiness import market_readiness
+from platform_settings.africa_price_service import apply_africa_price_preset
 from platform_settings.services import (
     invalidate_all_sessions as invalidate_sessions,
     validate_listing_image_limits,
@@ -31,6 +32,7 @@ from .mappers import (
 from .types import (
     MarketConfigurationInput,
     MarketType,
+    AfricaPricePresetApplicationType,
     PlatformConfigurationInput,
     PlatformConfigurationType,
     PromotionMarketPriceType,
@@ -256,6 +258,54 @@ class PlatformSettingsMutation:
             request=request_from_info(info),
         )
         return market_to_type(market)
+
+    @strawberry.mutation
+    @transaction.atomic
+    def apply_africa_market_price_preset(
+        self,
+        info: strawberry.Info,
+        market_code: str,
+        overwrite: bool = False,
+        reason: str = "",
+    ) -> AfricaPricePresetApplicationType:
+        """Fill missing Africa prices; an explicit overwrite edits numeric values only."""
+        staff = require_staff(info, roles={"admin", "finance"})
+        reason = (reason or "").strip()
+        if overwrite and len(reason) < 5:
+            raise validation_error(
+                ValidationError("Explain why existing prices must be replaced (5 characters minimum)."),
+                code="MARKET_PRICE_PRESET_VALIDATION_ERROR",
+            )
+        try:
+            result = apply_africa_price_preset(code=market_code, overwrite=overwrite)
+        except ValidationError as exc:
+            raise validation_error(exc, code="MARKET_PRICE_PRESET_VALIDATION_ERROR") from exc
+        market = _market_or_error(result.code)
+        record_audit_event(
+            actor=staff,
+            action="market.pricing_preset.applied",
+            target=market,
+            target_type="market",
+            target_label=f"{market.country_name} ({market.code})",
+            metadata={
+                "overwrite": overwrite,
+                "reason": reason if overwrite else "",
+                "created": result.created,
+                "updated": result.updated,
+                "preserved": result.preserved,
+                "pricing_ready": result.pricing_ready,
+            },
+            request=request_from_info(info),
+        )
+        return AfricaPricePresetApplicationType(
+            market_code=result.code,
+            currency=result.currency,
+            created=result.created,
+            updated=result.updated,
+            preserved=result.preserved,
+            pricing_ready=result.pricing_ready,
+            pricing_issues=result.pricing_issues,
+        )
 
     @strawberry.mutation
     @transaction.atomic

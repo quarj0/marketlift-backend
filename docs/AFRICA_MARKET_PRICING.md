@@ -49,6 +49,18 @@ hardcoded in the price seeder.
 
 ## Applying prices on DEV
 
+**Preferred:** Deploy the backend and Admin `dev` commits, sign into the
+development dashboard and open **Markets → Ghana** (or another African
+country). Click **Review suggested prices → Fill missing prices**. The
+dashboard previews all four plans and four promotions in the market's currency
+before writing. No SSH command is needed. The backend restricts these writes
+to development/staging and audits who applied them. It never enables a market,
+changes Brazil, changes the shared plan benefits, or overwrites an existing
+admin price by default. A separate **Replace existing amounts** confirmation
+requires an audit reason, and still leaves active/inactive choices untouched.
+
+The equivalent CLI remains available if deploying without the Admin UI:
+
 Deploy the backend `dev` commit first, then:
 
 ```bash
@@ -105,11 +117,21 @@ Use a country-neutral brand + shared application as the canonical host, such as
 `example.com/gh`, `example.com/ng`, `example.com/ke`,
 `example.com/za` and `example.com/ci`. Country-specific domains
 (`.gh`, `.com.gh`, `.ng`, etc.) can be optional entrypoints or redirects.
-This path scheme is **proposed architecture**: Marketlift presently uses a
-client-side market selector and does not yet route public requests by the URL
-path. Do not point multiple new domains at the existing app until public
-`Host`, CORS, CSRF, OAuth redirect URIs, cookie scope, sitemaps and payment
-return URLs are configured and tested. Do not simply switch the existing
+Marketlift also supports a shareable **canonical-market entry link**
+such as `https://example.com/?market=GH` or
+`https://example.com/?market=NG` once those markets are enabled. The
+frontend validates the code against the public enabled-market catalog and
+remembers the choice when browsing; a disabled country remains inaccessible.
+Country-specific domains can **301/302 redirect** to their corresponding
+canonical entry link without serving the app on another cookie origin. This
+avoids duplicating authentication across country TLDs.
+
+**Important:** This is client-side market selection, not server-side
+country-path routing or localized canonical SEO. Deep-link routing such as
+`/gh/listings/...` and separate country-host deployment are not implemented.
+Do not point multiple new domains at the existing app until public `Host`,
+CORS, CSRF, OAuth redirect URIs, cookie scope, sitemaps and payment return
+URLs are configured and tested. Do not simply switch the existing
 Brazil domain or assume that a new African brand/domain has been registered.
 
 Ghana domain registration policy is maintained at https://www.nic.gh/.
