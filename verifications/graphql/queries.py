@@ -38,14 +38,15 @@ class VerificationQuery:
         )
         if seller.country_code == "GH":
             enabled = bool(enabled and settings.DIDIT_GH_WORKFLOW_ID)
-        can_check_payments = (
-            configured(payment=True) if seller.country_code == "BR" else
-            configured() and bool(settings.DIDIT_GH_WORKFLOW_ID) and bool(settings.DIDIT_WEBHOOK_SECRET)
+        can_check_payments = configured(
+            payment=True, country_code=seller.country_code
         )
         return SellerVerificationOverview(
             tier1=verification_to_type(first) if first else None,
             tier2=verification_to_type(second) if second else None,
-            details_available=bool(enabled and configured()),
+            details_available=bool(
+                enabled and configured(country_code=seller.country_code)
+            ),
             payments_available=bool(enabled and can_check_payments),
             payment_identity_verified=seller.payment_verified,
         )
