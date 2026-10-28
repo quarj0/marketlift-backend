@@ -17,7 +17,7 @@ from marketlift.markets.service import (
     enabled_market_profiles,
     identity_provider_for_country_code,
 )
-from commerce.flags import stripe_commerce_ready
+from commerce.flags import stripe_commerce_ready, commerce_ready_for_country
 from platform_settings.models import Market, PlatformConfiguration
 from platform_settings.readiness import (
     identity_provider_readiness,
@@ -65,7 +65,7 @@ def market_profile(request):
                 getattr(settings, "MARKETLIFT_IDENTITY_VERIFICATION_ENABLED", False)
                 and identity_provider_ready
             )
-        payload["commerceEnabled"] = bool(profile.country_code == "BR" and stripe_commerce_ready())
+        payload["commerceEnabled"] = bool(commerce_ready_for_country(profile.country_code) and payment_ready and identity_ready)
         payload["paymentsEnabled"] = payment_ready
         payload["identityVerificationEnabled"] = identity_ready
         return payload
@@ -96,7 +96,7 @@ def market_profile(request):
             },
             "commerce": {
                 "enabled": bool(active_payload["commerceEnabled"]),
-                "provider": "stripe",
+                "provider": "paystack" if active.country_code == "GH" else "stripe",
             },
             "payments": {
                 "enabled": bool(active_payload["paymentsEnabled"]),
