@@ -51,6 +51,11 @@ def reactivate_account(*, user, actor, reason: str, request=None):
     if not reason:
         raise ValidationError({"reason": "A reactivation reason is required."})
     from .models import AccountDeletionRequest
+    from .recovery import CLOSED_BY_OWNER
+    if user.deactivation_reason == CLOSED_BY_OWNER:
+        raise ValidationError(
+            "This account was closed by its owner. Use verified email recovery."
+        )
     if AccountDeletionRequest.objects.filter(user=user).exists():
         raise ValidationError(
             "This account has an outstanding deletion request; "
