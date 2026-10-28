@@ -53,7 +53,8 @@ Deploy the backend `dev` commit first, then:
 
 ```bash
 uv run python manage.py migrate --noinput
-uv run python manage.py seed_marketplace_domain
+# Only if the existing Free/Basic/Pro/Business and promotion catalogs
+# are missing: seed_marketplace_domain may refresh existing catalog benefits.
 # Preview. This is read-only.
 uv run python manage.py seed_africa_market_prices
 # Populate missing records for every African market.
@@ -67,6 +68,10 @@ numeric prices in an existing market. No command changes an existing `active`
 setting, the default market, the identity or payment provider, or a country's
 enabled status. Existing manual/admin prices are preserved in normal `--apply`
 mode. No database migration is required for the command.
+
+If the command reports missing plan/product catalog records, review the
+current catalog before deciding to run `seed_marketplace_domain`; that
+command can refresh existing global plan and product definitions.
 
 Run regression tests:
 
