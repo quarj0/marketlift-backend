@@ -43,12 +43,17 @@ class DiditUnavailable(Exception):
         }.get(self.reason, UNAVAILABLE_MESSAGE)
 
 
-def configured(*, payment=False):
+def configured(*, payment=False, country_code="BR"):
+    workflow = (
+        getattr(settings, "DIDIT_GH_WORKFLOW_ID", "")
+        if country_code == "GH"
+        else settings.DIDIT_TIER2_WORKFLOW_ID
+    )
     return bool(
         settings.DIDIT_API_KEY
         and (
             not payment
-            or (settings.DIDIT_TIER2_WORKFLOW_ID and settings.DIDIT_WEBHOOK_SECRET)
+            or (workflow and settings.DIDIT_WEBHOOK_SECRET)
         )
         # Staging deliberately uses production-strength cookie/HTTPS defaults,
         # but its isolated database may use Didit's sandbox for acceptance tests.
