@@ -43,6 +43,9 @@ def activate_ghana_seller(*, seller, recipient_payload: dict, payout_method: str
     code = _recipient_code(result)
     if not code or str(result.get("currency") or "GHS") != "GHS":
         raise CommerceProviderError("Paystack did not confirm the Ghana transfer recipient.")
+    # A created recipient is not automatically a usable transfer destination.
+    # Provider activation must be confirmed before accepting buyer checkout.
+    recipient_active = result.get("active") is True
     with transaction.atomic():
         account, _ = SellerPaymentAccount.objects.select_for_update().get_or_create(
             seller=seller, defaults={"provider": "paystack"}
@@ -51,8 +54,11 @@ def activate_ghana_seller(*, seller, recipient_payload: dict, payout_method: str
         account.provider_recipient_id = code
         account.payout_method = payout_method
         account.payout_destination_masked = f"{'MoMo' if payout_method == 'mobile_money' else 'Bank'} ••••{account_number[-4:]}"
-        account.status = SellerPaymentAccount.Status.ACTIVE
-        account.payouts_enabled = True
+        account.status = (
+            SellerPaymentAccount.Status.ACTIVE if recipient_active
+            else SellerPaymentAccount.Status.PENDING
+        )
+        account.payouts_enabled = recipient_active
         account.kyc_url = ""
         # Do not persist account number, bank code, account name or raw provider response.
         account.metadata = {"currency": "GHS", "type": "mobile_money" if payout_method == "mobile_money" else "ghipss"}
