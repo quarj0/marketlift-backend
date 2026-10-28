@@ -51,11 +51,12 @@ class VerificationMutation:
                     (input.first_name.strip(), input.last_name.strip())
                 )
             if available(seller):
-                if input.country_code not in (
-                    None,
-                    "BR",
-                ) or input.identity_type not in (None, "cpf"):
-                    raise ValidationError("Brazil verification requires a CPF.")
+                country = seller.country_code
+                accepted_identity = (
+                    ("cpf",) if country == "BR" else ("national_id",)
+                )
+                if input.country_code not in (None, country) or input.identity_type not in (None, *accepted_identity):
+                    raise ValidationError("Use the identity document required for your seller market.")
                 item = submit_details(
                     seller=seller,
                     cpf=input.identity_number or input.cpf or "",

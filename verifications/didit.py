@@ -178,7 +178,9 @@ class DiditClient:
                     "first_name": first,
                     "last_name": last,
                     "date_of_birth": attempt.birth_date.isoformat(),
-                    "id_country": "BRA",
+                    "id_country": (
+                        "GHA" if attempt.identity_country_code == "GH" else "BRA"
+                    ),
                 },
             },
         )
