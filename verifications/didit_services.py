@@ -58,6 +58,14 @@ def require_didit(seller, *, payment=False):
         raise ValidationError(
             "Identity verification is not available for your market yet."
         )
+    if (
+        seller.country_code == "GH"
+        and str(getattr(settings, "MARKETLIFT_ENV", "")).lower() in {"production", "prod"}
+        and not getattr(settings, "MARKETLIFT_GH_IDENTITY_LIVE_ENABLED", False)
+    ):
+        raise ValidationError(
+            "Ghana identity verification is awaiting regulatory approval."
+        )
     if seller.is_suspended:
         raise ValidationError("Selling access is suspended.")
     if not seller.user.is_active or not seller.user.email_verified_at:
