@@ -29,6 +29,12 @@ from verifications.models import VerificationSubmission, VerifiedIdentityClaim
 )
 class GhanaDiditTest(TestCase):
     def setUp(self):
+        from platform_settings.market_catalog import ensure_market_catalog
+        from platform_settings.models import Market
+        from marketlift.markets.service import invalidate_market_cache
+        ensure_market_catalog()
+        Market.objects.filter(code="GH").update(is_enabled=True, identity_provider="didit")
+        invalidate_market_cache()
         self.user = get_user_model().objects.create_user(
             email="ghana-didit-test@example.com",
             full_name="Example Seller",
