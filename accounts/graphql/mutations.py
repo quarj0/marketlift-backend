@@ -140,13 +140,33 @@ class AccountMutation:
             raise validation_error(exc, code="ACCOUNT_VALIDATION_ERROR")
 
     @strawberry.mutation
+    def close_my_account(
+        self,
+        info: strawberry.Info,
+        confirmation: str,
+        current_password: str = "",
+    ) -> bool:
+        """Recoverable closure: retain profile and linked records."""
+        from accounts.recovery import close_account
+
+        try:
+            return close_account(
+                user=require_user(info),
+                confirmation=confirmation,
+                current_password=current_password,
+                request=request_from_info(info),
+            )
+        except ValidationError as exc:
+            raise validation_error(exc, code="ACCOUNT_CLOSURE_VALIDATION_ERROR") from exc
+
+    @strawberry.mutation
     def request_my_account_deletion(
         self,
         info: strawberry.Info,
         confirmation: str,
         current_password: str = "",
     ) -> bool:
-        """Start an erasure request, not a reversible account deactivation."""
+        """Explicit personal-data erasure request; not ordinary account closure."""
         from accounts.deletion import request_account_deletion
 
         try:
