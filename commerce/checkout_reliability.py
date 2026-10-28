@@ -147,6 +147,8 @@ def _create_or_get_local_checkout(
             raise ValidationError("Seller payout account is not configured.")
         if buyer.country_code != listing.seller.country_code:
             raise ValidationError("Buyer and seller must be in the same marketplace country.")
+        if normalized_address and normalized_address.get("country") != listing.seller.country_code:
+            raise ValidationError("Delivery address must belong to the listing market.")
 
         unit_price_cents = money_to_cents(listing.price)
         subtotal_cents = unit_price_cents * quantity
@@ -215,7 +217,12 @@ def _create_or_get_local_checkout(
 
 
 def create_checkout_order(**kwargs):
-    """Compatibility entry point; Stripe owns checkout orchestration."""
+    """Dispatch by listing market, not by a global Stripe/Paystack switch."""
+    from .ghana_checkout import create_ghana_checkout
     from .stripe_runtime import create_checkout_order as stripe_create_checkout_order
-
+    listing = Listing.objects.select_related("seller").filter(pk=str(kwargs["listing_id"])).first()
+    if not listing:
+        raise ValidationError({"listingId": "Listing was not found."})
+    if listing.seller.country_code == "GH":
+        return create_ghana_checkout(**kwargs)
     return stripe_create_checkout_order(**kwargs)
