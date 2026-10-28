@@ -17,6 +17,7 @@ from .types import (
 
 def listing_commerce_to_type(state: dict) -> ListingCommerceType:
     return ListingCommerceType(
+        currency=state.get("currency", "BRL"),
         mode=state["mode"],
         checkout_enabled=state["checkout_enabled"],
         seller_checkout_enabled=state.get("seller_checkout_enabled", False),
