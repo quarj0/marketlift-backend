@@ -38,7 +38,10 @@ def process_ghana_paystack_event(*, event: str, data: dict) -> str:
         rows = list(Settlement.objects.filter(
             seller__country_code="GH",
             payout_idempotency_key=reference,
-            status=Settlement.Status.PAYOUT_REQUESTED,
+            status__in=[
+                Settlement.Status.PAYOUT_REQUESTED,
+                Settlement.Status.PAID,
+            ],
         ).select_related("seller"))
         if not rows:
             return "not_marketplace"
