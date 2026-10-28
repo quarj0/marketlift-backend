@@ -195,6 +195,28 @@ class AccountDeletionRequest(UUIDTimeStampedModel):
         return f"Deletion request {self.pk} ({self.status})"
 
 
+class AccountRecoveryChallenge(UUIDTimeStampedModel):
+    """Single-use email proof for reopening an owner-closed account.
+
+    Recovery codes are keyed digests and never stored in plaintext. A separate
+    privacy-erasure request permanently disables this recovery path.
+    """
+
+    user = models.ForeignKey(
+        User, on_delete=models.CASCADE, related_name="account_recovery_challenges"
+    )
+    code_digest = models.CharField(max_length=64)
+    expires_at = models.DateTimeField(db_index=True)
+    consumed_at = models.DateTimeField(null=True, blank=True)
+    attempts = models.PositiveSmallIntegerField(default=0)
+
+    class Meta:
+        ordering = ("-created_at",)
+        indexes = [
+            models.Index(fields=("user", "consumed_at", "-created_at"), name="acct_recovery_user_idx")
+        ]
+
+
 class EmailVerificationChallenge(UUIDTimeStampedModel):
     user = models.ForeignKey(
         User, on_delete=models.CASCADE, related_name="email_verification_challenges"
