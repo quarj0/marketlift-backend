@@ -8,7 +8,7 @@ Supported built-in profiles:
 
 | Code | Country | Locale | Currency | Default service-payment provider | Identity label |
 | --- | --- | --- | --- | --- | --- |
-| BR | Brazil | pt-BR | BRL | Mercado Pago | CPF |
+| BR | Brazil | pt-BR | BRL | Stripe | CPF |
 | GH | Ghana | en-GH | GHS | Paystack | Ghana Card |
 | NG | Nigeria | en-NG | NGN | Paystack | NIN |
 | KE | Kenya | en-KE | KES | Paystack | National ID |
@@ -45,17 +45,17 @@ Seller plans and promotion products use explicit market prices. A numeric legacy
 
 Example:
 
-- Ghana Professional: GH₵150/month
-- Nigeria Professional: ₦18,000/month
-- Brazil Professional: R$79/month
+- Ghana Pro: GH₵150/month (starter price)
+- Nigeria Pro: ₦18,000/month (starter price)
+- Brazil Pro: retain the existing admin-defined BRL price
 
 A paid plan/promotion without a price for a market is not offered there. `adminMarkets.pricingReady` and `pricingIssues` tell the admin UI what is still missing.
 
-The migration copies existing legacy prices only into the bootstrap/default market. Configure prices for each additional country before launch.
+The original migration copies existing legacy prices only into the bootstrap/default market. The opt-in `seed_african_market_prices` command previews and then adds missing African-market plan/promotion prices without overwriting existing admin choices or enabling markets. See [African market pricing](AFRICAN_MARKET_PRICING.md).
 
 ## Secrets stay outside the database
 
-Admin settings choose `paystack`, `mercado_pago`, or `disabled`; secret credentials remain environment/secret-store values:
+Admin settings choose a country-supported payment provider (currently Stripe for Brazil and Paystack for supported African billing markets, with legacy Brazil alternatives), or `disabled`; credentials remain environment/secret-store values:
 
 ```env
 PAYSTACK_SECRET_KEY=...
@@ -64,7 +64,7 @@ MERCADO_PAGO_ACCESS_TOKEN=...
 MERCADO_PAGO_WEBHOOK_SECRET=...
 ```
 
-Buyer-to-seller transactions remain outside Marketlift. Payment adapters only charge sellers for Marketlift plans/promotions.
+Seller subscription/promotion charges remain separate from optional buyer-to-seller marketplace checkout. The existing country-aware commerce flow uses Stripe Connect for Brazil and a separately gated Paystack checkout/payout flow for Ghana. Other countries must not be presented as commerce-ready until their provider onboarding, checkout, settlement and identity integration is tested.
 
 ## Identity verification
 
