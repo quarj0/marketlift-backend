@@ -5,7 +5,7 @@ from io import StringIO
 
 from django.core.management import call_command
 from django.core.management.base import CommandError
-from django.test import TestCase
+from django.test import TestCase, override_settings
 
 from marketlift.markets.pricing import market_pricing_readiness
 from platform_settings.africa_market_price_presets import (
@@ -149,3 +149,30 @@ class AfricaPriceSeedingTests(TestCase):
         self.assertFalse(
             PromotionProductMarketPrice.objects.filter(market__code__in=["GH", "NG"]).exists()
         )
+
+    @override_settings(MARKETLIFT_ENV="production", IS_PRODUCTION=True)
+    def test_apply_refuses_to_write_production_prices(self):
+        with self.assertRaisesMessage(CommandError, "non-production"):
+            self._seed("--apply", "--country", "GH")
+        self.assertFalse(SellerPlanMarketPrice.objects.filter(market__code="GH").exists())
+        self.assertFalse(PromotionProductMarketPrice.objects.filter(market__code="GH").exists())
+
+    def test_verify_checks_price_completeness_without_writing(self):
+        with self.assertRaisesMessage(CommandError, "verification failed"):
+            self._seed("--verify", "--country", "GH")
+        self.assertFalse(SellerPlanMarketPrice.objects.filter(market__code="GH").exists())
+
+        self._seed("--apply", "--country", "GH")
+        result = self._seed("--verify", "--country", "GH")
+        self.assertIn("Verified active seller plan", result)
+
+        # An inactive paid price is not available for subscriptions.
+        pro = SellerPlanMarketPrice.objects.get(market__code="GH", plan__code="pro")
+        pro.active = False
+        pro.save(update_fields=("active", "updated_at"))
+        with self.assertRaisesMessage(CommandError, "verification failed"):
+            self._seed("--verify", "--country", "GH")
+
+    def test_verify_and_apply_are_mutually_exclusive(self):
+        with self.assertRaisesMessage(CommandError, "read-only"):
+            self._seed("--verify", "--apply", "--country", "GH")
