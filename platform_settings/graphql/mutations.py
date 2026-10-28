@@ -226,7 +226,7 @@ class PlatformSettingsMutation:
             from django.conf import settings
             is_ghana_dev_pilot = (
                 market.code == "GH"
-                and settings.MARKETLIFT_ENV in {"dev", "development", "test", "testing"}
+                and settings.MARKETLIFT_ENV in {"dev", "development", "staging", "test", "testing"}
             )
             if not readiness.launch_ready and not is_ghana_dev_pilot:
                 raise validation_error(
