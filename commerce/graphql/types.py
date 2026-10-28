@@ -56,6 +56,12 @@ class SellerPaymentAccountType:
 
 
 @strawberry.type
+class GhanaPayoutDestinationType:
+    code: str
+    name: str
+
+
+@strawberry.type
 class SellerPayoutSetupOptionsType:
     provider: str
     payout_methods: list[str]
