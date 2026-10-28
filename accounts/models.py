@@ -164,7 +164,7 @@ class AccountSettings(UUIDTimeStampedModel):
 
 
 class AccountDeletionRequest(UUIDTimeStampedModel):
-    """Privacy-erasure request; distinct from reversible account deactivation.
+    """Explicit personal-data erasure request (legacy internal model name).
 
     A privacy reviewer must resolve retention obligations before completion.
     Never convert this record into a claim that external files or payment
@@ -190,6 +190,8 @@ class AccountDeletionRequest(UUIDTimeStampedModel):
 
     class Meta:
         ordering = ("requested_at",)
+        verbose_name = "personal-data erasure request"
+        verbose_name_plural = "personal-data erasure requests"
 
     def __str__(self) -> str:
         return f"Deletion request {self.pk} ({self.status})"
