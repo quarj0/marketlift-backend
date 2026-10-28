@@ -140,6 +140,38 @@ def reconcile_pending_checkout(order_id) -> str:
     return "unsupported_provider"
 
 
+@transaction.atomic
+def repair_terminal_payment_order(*, payment_id) -> bool:
+    """Repair historical failed-payment orders without restoring stock twice.
+
+    The legacy Stripe webhook restored inventory but left the order pending.
+    Since its old stock transition may already have run, do not mutate stock
+    again in this migration-free cleanup path.
+    """
+    payment = CommercePayment.objects.select_for_update().get(pk=payment_id)
+    order = Order.objects.select_for_update().get(pk=payment.order_id)
+    if (
+        payment.status not in {
+            CommercePayment.Status.FAILED,
+            CommercePayment.Status.CANCELLED,
+        }
+        or order.status != Order.Status.PENDING_PAYMENT
+    ):
+        return False
+    order.status = Order.Status.CANCELLED
+    order.cancelled_at = timezone.now()
+    order.save(update_fields=("status", "cancelled_at", "updated_at"))
+    Settlement.objects.select_for_update().filter(
+        order=order, status=Settlement.Status.PENDING,
+    ).update(status=Settlement.Status.BLOCKED, updated_at=timezone.now())
+    payment.checkout_data = {
+        key: value for key, value in (payment.checkout_data or {}).items()
+        if key not in {"checkout_url", "qr_code", "qr_code_url"}
+    }
+    payment.save(update_fields=("checkout_data", "updated_at"))
+    return True
+
+
 def reconcile_stale_checkouts(*, limit: int = 40) -> dict:
     """Run from Celery beat; also picks up pre-deployment stuck Stripe orders."""
     pending = list(
@@ -150,7 +182,22 @@ def reconcile_stale_checkouts(*, limit: int = 40) -> dict:
             provider__in=("stripe", "paystack"),
         ).order_by("created_at").values_list("order_id", flat=True)[:limit]
     )
-    counts = {"checked": 0, "changed": 0, "uncertain": 0}
+    counts = {"checked": 0, "changed": 0, "uncertain": 0, "legacy_repaired": 0}
+    legacy = list(
+        CommercePayment.objects.filter(
+            status__in=(
+                CommercePayment.Status.FAILED, CommercePayment.Status.CANCELLED,
+            ),
+            order__status=Order.Status.PENDING_PAYMENT,
+            provider__in=("stripe", "paystack"),
+        ).order_by("created_at").values_list("pk", flat=True)[:limit]
+    )
+    for payment_id in legacy:
+        try:
+            if repair_terminal_payment_order(payment_id=payment_id):
+                counts["legacy_repaired"] += 1
+        except Exception:
+            counts["uncertain"] += 1
     for order_id in pending:
         try:
             before = Order.objects.filter(pk=order_id).values_list(
