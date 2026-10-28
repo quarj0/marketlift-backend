@@ -70,7 +70,7 @@ class RecoverableClosureTests(TestCase):
         with patch("accounts.recovery.send_mail") as mail:
             assert request_account_recovery(identifier=self.user.email)["success"]
         self.assertEqual(mail.call_count, 1)
-        code = re.search(r"\b[0-9]{6}\b", mail.call_args.args[1]).group(0)
+        code = re.search(r"[0-9]{6}", mail.call_args.args[1]).group(0)
         self.assertTrue(confirm_account_recovery(
             identifier=self.user.email, code=code,
         ))
@@ -129,7 +129,7 @@ class RecoverableClosureTests(TestCase):
         self.assertTrue(close_account(user=user, confirmation="DELETE"))
         with patch("accounts.recovery.send_mail") as mail:
             request_account_recovery(identifier=user.email)
-        code = re.search(r"\b[0-9]{6}\b", mail.call_args.args[1]).group(0)
+        code = re.search(r"[0-9]{6}", mail.call_args.args[1]).group(0)
         self.assertTrue(confirm_account_recovery(identifier=user.email, code=code))
 
     def test_staff_cannot_restore_closed_account_without_owner_email_proof(self):
@@ -147,7 +147,7 @@ class RecoverableClosureTests(TestCase):
         self.close()
         with patch("accounts.recovery.send_mail") as mail:
             request_account_recovery(identifier=self.user.email)
-        code = re.search(r"\\b[0-9]{6}\\b", mail.call_args.args[1]).group(0)
+        code = re.search(r"[0-9]{6}", mail.call_args.args[1]).group(0)
         AccountRecoveryChallenge.objects.filter(user=self.user).update(
             expires_at=timezone.now() - timedelta(minutes=1),
         )
