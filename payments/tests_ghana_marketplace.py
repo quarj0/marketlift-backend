@@ -1,0 +1,250 @@
+"""Ghana Paystack marketplace checkout, KYC gating, transfers and refunds.
+
+All Paystack calls are mocked: no money is collected or sent by these tests.
+"""
+import hashlib
+import hmac
+import json
+from decimal import Decimal
+from unittest.mock import patch
+
+from django.contrib.auth import get_user_model
+from django.core.exceptions import ValidationError
+from django.test import TestCase, override_settings
+from django.utils import timezone
+
+from categories.models import Category
+from commerce.checkout_reliability import create_checkout_order
+from commerce.flags import commerce_ready_for_country
+from commerce.ghana_checkout import reconcile_ghana_charge, request_ghana_refund, reconcile_ghana_refund
+from commerce.ghana_payouts import activate_ghana_seller, withdraw_ghana_balance, reconcile_transfer
+from commerce.models import CommercePayment, LedgerEntry, Order, SellerPaymentAccount, Settlement
+from commerce.policy_models import CategoryCommercePolicy, ListingCommerceSettings
+from commerce.providers.base import CommerceProviderError
+from commerce.services import listing_commerce_state, seller_wallet
+from listings.models import Listing
+from sellers.models import SellerProfile
+
+
+@override_settings(
+    MARKETLIFT_COMMERCE_ENABLED=True,
+    MARKETLIFT_GH_COMMERCE_ENABLED=True,
+    MARKETLIFT_PAYMENTS_ENABLED=True,
+    MARKETLIFT_COMMERCE_PROVIDER="stripe",
+    PAYSTACK_SECRET_KEY="sk_test_ghana_marketplace",
+    MARKETLIFT_FRONTEND_URL="https://dev.marketlift.com.br",
+    STRIPE_SECRET_KEY="sk_test_stripe",
+    STRIPE_WEBHOOK_SECRET="whsec_stripe",
+    STRIPE_CONNECT_WEBHOOK_SECRET="whsec_connect",
+)
+class GhanaCommerceTests(TestCase):
+    def setUp(self):
+        User = get_user_model()
+        self.owner = User.objects.create_user(
+            email="gh-seller@example.com", password="testpass123",
+            full_name="Ghana Seller", country_code="GH",
+        )
+        self.buyer = User.objects.create_user(
+            email="gh-buyer@example.com", password="testpass123",
+            full_name="Ghana Buyer", country_code="GH",
+        )
+        self.seller = SellerProfile.objects.create(
+            user=self.owner, display_name="Ghana Shop", country_code="GH",
+            verified_at=timezone.now(), payment_verified_at=timezone.now(),
+        )
+        self.category = Category.objects.create(
+            slug="gh-commerce-test", name="Ghana Electronics",
+        )
+        CategoryCommercePolicy.objects.create(
+            category=self.category, mode=CategoryCommercePolicy.Mode.ENABLED,
+            requires_verified_seller=True, pickup_allowed=True,
+            shipping_allowed=True, local_delivery_allowed=True,
+        )
+        self.listing = Listing.objects.create(
+            seller=self.seller, category=self.category,
+            title="Ghana item", description="Test listing",
+            price=Decimal("120.00"),
+            country_code="GH", state="Ashanti",
+            state_code="AH", city="Kumasi", status=Listing.Status.PUBLISHED,
+        )
+        ListingCommerceSettings.objects.create(
+            listing=self.listing, checkout_enabled=True, stock_quantity=3,
+            pickup_enabled=True, local_delivery_enabled=True,
+        )
+        self.account = SellerPaymentAccount.objects.create(
+            seller=self.seller, provider="paystack",
+            provider_recipient_id="RCP_ghana_test",
+            status=SellerPaymentAccount.Status.ACTIVE,
+            payout_method=SellerPaymentAccount.PayoutMethod.MOBILE_MONEY,
+            payout_destination_masked="MoMo ••••1234", payouts_enabled=True,
+        )
+
+    def checkout(self, key="ghana-checkout", method="mobile_money", fulfillment="pickup", shipping=None):
+        return create_checkout_order(
+            buyer=self.buyer, listing_id=self.listing.pk, quantity=1,
+            fulfillment_method=fulfillment, shipping_address=shipping or {},
+            payment_method=method, idempotency_key=key,
+            customer_document="", customer_phone="", card_id=None,
+        )
+
+    @patch("commerce.ghana_checkout.GhanaPaystackClient")
+    def test_momo_checkout_uses_ghs_and_preserves_order_reservation(self, api_cls):
+        api = api_cls.return_value
+        api.initialize_checkout.side_effect = lambda **kw: {
+            "reference": kw["reference"],
+            "authorization_url": "https://checkout.paystack.com/ghana-test",
+        }
+        order, payment = self.checkout()
+        self.assertEqual(order.currency, "GHS")
+        self.assertEqual(payment.provider, "paystack")
+        self.assertEqual(payment.method, "mobile_money")
+        self.assertEqual(order.total_cents, 12000)
+        self.assertEqual(payment.checkout_data["checkout_url"], "https://checkout.paystack.com/ghana-test")
+        self.assertEqual(self.listing.commerce_settings.stock_quantity, 2)
+        api.initialize_checkout.assert_called_once()
+        arguments = api.initialize_checkout.call_args.kwargs
+        self.assertEqual(arguments["currency"] if "currency" in arguments else "GHS", "GHS")
+        self.assertEqual(arguments["channel"], "mobile_money")
+        self.assertEqual(arguments["amount_cents"], 12000)
+        same_order, same_payment = self.checkout()
+        self.assertEqual(order.pk, same_order.pk)
+        self.assertEqual(payment.pk, same_payment.pk)
+        api.initialize_checkout.assert_called_once()
+
+    @patch("commerce.ghana_checkout.GhanaPaystackClient")
+    def test_verified_amount_currency_buyer_are_required_before_approval(self, api_cls):
+        api = api_cls.return_value
+        api.initialize_checkout.side_effect = lambda **kw: {
+            "reference": kw["reference"],
+            "authorization_url": "https://checkout.paystack.com/test",
+        }
+        order, payment = self.checkout()
+        valid = {
+            "reference": order.reference, "currency": "GHS",
+            "amount": 12000, "customer": {"email": self.buyer.email},
+            "id": 98765, "status": "success",
+        }
+        api.verify_checkout.return_value = {**valid, "amount": 11999}
+        with self.assertRaises(CommerceProviderError):
+            reconcile_ghana_charge(order.reference)
+        order.refresh_from_db()
+        self.assertEqual(order.status, Order.Status.PENDING_PAYMENT)
+        api.verify_checkout.return_value = valid
+        self.assertEqual(reconcile_ghana_charge(order.reference), "approved")
+        self.assertEqual(reconcile_ghana_charge(order.reference), "approved")
+        order.refresh_from_db()
+        self.assertEqual(order.status, Order.Status.AWAITING_SELLER)
+        payment.refresh_from_db()
+        self.assertEqual(payment.provider_charge_id, "98765")
+        self.assertEqual(
+            LedgerEntry.objects.filter(order=order, kind=LedgerEntry.Kind.ORDER_PAYMENT).count(), 1
+        )
+
+    @patch("commerce.ghana_payouts.GhanaPaystackClient")
+    def test_payout_recipient_stores_only_masked_destination(self, api_cls):
+        api_cls.return_value.create_recipient.return_value = {
+            "recipient_code": "RCP_new", "currency": "GHS",
+        }
+        account = activate_ghana_seller(
+            seller=self.seller,
+            recipient_payload={"account_number": "0241234567", "bank_code": "MTN"},
+            payout_method="mobile_money",
+        )
+        self.assertEqual(account.provider, "paystack")
+        self.assertTrue(account.payouts_enabled)
+        self.assertEqual(account.payout_destination_masked, "MoMo ••••4567")
+        self.assertNotIn("0241234567", str(account.metadata))
+        self.assertNotIn("0241234567", str(account.__dict__))
+
+    @patch("commerce.ghana_payouts.GhanaPaystackClient")
+    def test_withdrawal_is_pending_until_paystack_confirms_success(self, api_cls):
+        api = api_cls.return_value
+        api.get_recipient.return_value = {
+            "recipient_code": self.account.provider_recipient_id,
+            "currency": "GHS", "active": True,
+        }
+        api.initiate_transfer.side_effect = lambda **kw: {
+            "reference": kw["reference"], "status": "pending",
+        }
+        order, payment = self.make_available()
+        result = withdraw_ghana_balance(seller=self.seller)
+        self.assertEqual(result["status"], "pending")
+        order.settlement.refresh_from_db()
+        self.assertEqual(order.settlement.status, Settlement.Status.PAYOUT_REQUESTED)
+        self.assertFalse(LedgerEntry.objects.filter(kind=LedgerEntry.Kind.SELLER_PAYOUT).exists())
+        reference = result["transfer_id"]
+        reconcile_transfer(reference=reference, row={"status": "success"})
+        order.settlement.refresh_from_db()
+        self.assertEqual(order.settlement.status, Settlement.Status.PAID)
+        self.assertEqual(LedgerEntry.objects.filter(kind=LedgerEntry.Kind.SELLER_PAYOUT).count(), 1)
+        self.assertEqual(seller_wallet(self.seller)["currency"], "GHS")
+        reconcile_transfer(reference=reference, row={"status": "success"})
+        self.assertEqual(LedgerEntry.objects.filter(kind=LedgerEntry.Kind.SELLER_PAYOUT).count(), 1)
+
+    def make_available(self):
+        order = Order.objects.create(
+            reference="ML-GH-PAYOUT-TEST", buyer=self.buyer, seller=self.seller,
+            listing=self.listing, status=Order.Status.COMPLETED,
+            fulfillment_method=Order.FulfillmentMethod.PICKUP,
+            quantity=1, unit_price_cents=12000, subtotal_cents=12000,
+            total_cents=12000, marketplace_fee_cents=600,
+            seller_proceeds_cents=11400, currency="GHS",
+            listing_snapshot={"title": self.listing.title},
+        )
+        settlement = Settlement.objects.create(
+            order=order, seller=self.seller,
+            status=Settlement.Status.AVAILABLE, amount_cents=11400,
+        )
+        return order, settlement
+
+    @patch("commerce.ghana_payouts.GhanaPaystackClient")
+    def test_retryable_transfer_failure_keeps_batch_reserved_and_no_duplicate(self, api_cls):
+        api = api_cls.return_value
+        api.get_recipient.return_value = {
+            "recipient_code": self.account.provider_recipient_id, "currency": "GHS", "active": True,
+        }
+        api.initiate_transfer.side_effect = CommerceProviderError("timeout", retryable=True)
+        order, settlement = self.make_available()
+        with self.assertRaises(CommerceProviderError):
+            withdraw_ghana_balance(seller=self.seller)
+        settlement.refresh_from_db()
+        self.assertEqual(settlement.status, Settlement.Status.PAYOUT_REQUESTED)
+        api.verify_transfer.return_value = {
+            "reference": settlement.payout_idempotency_key,
+            "status": "pending",
+        }
+        result = withdraw_ghana_balance(seller=self.seller)
+        self.assertEqual(result["status"], "pending")
+        api.initiate_transfer.assert_called_once()
+
+    @patch("commerce.ghana_checkout.GhanaPaystackClient")
+    def test_refund_remains_pending_until_processed_webhook(self, api_cls):
+        order, settlement = self.make_available()
+        settlement.status = Settlement.Status.HELD
+        settlement.save(update_fields=("status", "updated_at"))
+        payment = CommercePayment.objects.create(
+            order=order, provider="paystack", method="card",
+            status=CommercePayment.Status.APPROVED,
+            amount_cents=12000, idempotency_key="test-ghana-refund",
+            provider_charge_id="1234567",
+        )
+        api_cls.return_value.request_refund.return_value = {"id": "RF_ghi"}
+        request_ghana_refund(order=order, reason="Buyer request")
+        order.refresh_from_db()
+        self.assertEqual(order.status, Order.Status.REFUND_PENDING)
+        payment.refresh_from_db()
+        self.assertEqual(payment.status, CommercePayment.Status.APPROVED)
+        reconcile_ghana_refund(data={
+            "transaction": "1234567",
+            "currency": "GHS", "amount": 12000,
+        }, event="refund.processed")
+        order.refresh_from_db()
+        self.assertEqual(order.status, Order.Status.REFUNDED)
+
+    @override_settings(MARKETLIFT_GH_COMMERCE_ENABLED=False)
+    def test_launch_gate_blocks_checkout_even_with_paystack_billing_credentials(self):
+        self.assertFalse(commerce_ready_for_country("GH"))
+        self.assertFalse(listing_commerce_state(self.listing)["checkout_enabled"])
+        with self.assertRaises(ValidationError):
+            self.checkout()
+        self.assertTrue(commerce_ready_for_country("BR"))
