@@ -89,6 +89,7 @@ def _create_or_get_local_checkout(
     normalized_address: dict,
     payment_method: str,
     scoped_key: str,
+    provider_code: str = "stripe",
 ) -> tuple[Order, CommercePayment]:
     """Persist the order and stock reservation before any Stripe API call."""
     with transaction.atomic():
@@ -141,8 +142,8 @@ def _create_or_get_local_checkout(
         account = SellerPaymentAccount.objects.select_for_update().get(
             seller=listing.seller
         )
-        if account.provider != "stripe" or not account.provider_recipient_id:
-            raise ValidationError("Seller Stripe account is not configured.")
+        if account.provider != provider_code or not account.provider_recipient_id:
+            raise ValidationError("Seller payment account is not configured.")
 
         unit_price_cents = money_to_cents(listing.price)
         subtotal_cents = unit_price_cents * quantity
@@ -179,7 +180,7 @@ def _create_or_get_local_checkout(
             total_cents=total_cents,
             marketplace_fee_cents=marketplace_fee_cents,
             seller_proceeds_cents=seller_proceeds_cents,
-            currency="BRL",
+            currency="GHS" if listing.seller.country_code == "GH" else "BRL",
             shipping_address=normalized_address,
             listing_snapshot=_snapshot_listing(listing),
         )
@@ -199,7 +200,7 @@ def _create_or_get_local_checkout(
         )
         payment = CommercePayment.objects.create(
             order=order,
-            provider="stripe",
+            provider=provider_code,
             method=payment_method,
             amount_cents=total_cents,
             idempotency_key=scoped_key,
@@ -211,7 +212,18 @@ def _create_or_get_local_checkout(
 
 
 def create_checkout_order(**kwargs):
-    """Compatibility entry point; Stripe owns checkout orchestration."""
-    from .stripe_runtime import create_checkout_order as stripe_create_checkout_order
-
-    return stripe_create_checkout_order(**kwargs)
+    """Route marketplace purchases to the listing's home market provider."""
+    from listings.models import Listing
+    try:
+        seller_country = Listing.objects.select_related("seller").get(
+            pk=kwargs["listing_id"]
+        ).seller.country_code
+    except (Listing.DoesNotExist, ValueError, KeyError) as exc:
+        raise ValidationError({"listingId": "Listing not found."}) from exc
+    if seller_country == "GH":
+        from .paystack_runtime import create_checkout_order as paystack_checkout
+        return paystack_checkout(**kwargs)
+    if seller_country == "BR":
+        from .stripe_runtime import create_checkout_order as stripe_checkout
+        return stripe_checkout(**kwargs)
+    raise ValidationError("Online checkout is not enabled in this market.")
