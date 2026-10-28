@@ -79,8 +79,15 @@ def process_ghana_paystack_event(*, event: str, data: dict) -> str:
                 return "not_marketplace"
             settlement = Settlement.objects.select_for_update().get(order_id=payment.order_id)
             if settlement.status == Settlement.Status.PAID:
+                # Money cannot be clawed back automatically after a confirmed
+                # payout; nevertheless the order and payment MUST be flagged.
+                payment.status = CommercePayment.Status.CHARGEBACK
                 payment.provider_status = "disputed_after_payout"
-                payment.save(update_fields=("provider_status", "updated_at"))
+                payment.save(update_fields=("status", "provider_status", "updated_at"))
+                Order.objects.filter(pk=payment.order_id).update(
+                    status=Order.Status.DISPUTED,
+                    updated_at=timezone.now(),
+                )
                 return "manual_recovery"
             payment.status = CommercePayment.Status.CHARGEBACK
             payment.provider_status = "disputed"
