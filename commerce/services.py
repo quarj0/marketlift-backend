@@ -311,7 +311,14 @@ def _normalize_shipping_address(
     if not isinstance(shipping_address, dict):
         raise ValidationError({"shippingAddress": "A delivery address is required."})
 
-    required = ("street", "number", "district", "city", "state", "zipCode")
+    country = str(shipping_address.get("country") or "BR").strip().upper()
+    if country not in {"BR", "GH"}:
+        raise ValidationError({"shippingAddress": "Unsupported delivery country."})
+    required = (
+        ("street", "number", "district", "city", "state", "zipCode")
+        if country == "BR"
+        else ("street", "district", "city", "state")
+    )
     cleaned = {key: str(shipping_address.get(key) or "").strip() for key in required}
     missing = [key for key, value in cleaned.items() if not value]
     if missing:
@@ -324,21 +331,26 @@ def _normalize_shipping_address(
             }
         )
 
-    cleaned["state"] = cleaned["state"].upper()
-    if len(cleaned["state"]) != 2:
-        raise ValidationError(
-            {"shippingAddress": "State must be a two-letter UF code."}
-        )
-    zip_digits = "".join(ch for ch in cleaned["zipCode"] if ch.isdigit())
-    if len(zip_digits) != 8:
-        raise ValidationError({"shippingAddress": "Enter a valid eight-digit CEP."})
-    cleaned["zipCode"] = zip_digits
-    country = str(shipping_address.get("country") or "BR").strip().upper()
-    if country != "BR":
-        raise ValidationError(
-            {"shippingAddress": "Commerce delivery is currently Brazil-only."}
-        )
-    cleaned["country"] = "BR"
+    if country == "BR":
+        cleaned["state"] = cleaned["state"].upper()
+        if len(cleaned["state"]) != 2:
+            raise ValidationError(
+                {"shippingAddress": "State must be a two-letter UF code."}
+            )
+        zip_digits = "".join(ch for ch in cleaned["zipCode"] if ch.isdigit())
+        if len(zip_digits) != 8:
+            raise ValidationError({"shippingAddress": "Enter a valid eight-digit CEP."})
+        cleaned["zipCode"] = zip_digits
+    else:
+        # Ghana has regions and GhanaPost GPS digital addresses, not Brazilian
+        # UF/CEP. Neither require an invented postal code or building number.
+        if not 2 <= len(cleaned["state"]) <= 80:
+            raise ValidationError({"shippingAddress": "Enter your Ghana region."})
+        cleaned["number"] = str(shipping_address.get("number") or "").strip()[:40]
+        cleaned["digitalAddress"] = str(
+            shipping_address.get("digitalAddress") or ""
+        ).strip().upper()[:40]
+    cleaned["country"] = country
     complement = str(shipping_address.get("complement") or "").strip()
     if complement:
         cleaned["complement"] = complement
