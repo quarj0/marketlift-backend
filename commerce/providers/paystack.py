@@ -148,6 +148,9 @@ class GhanaPaystackClient:
     def verify_transfer(self, reference: str) -> dict:
         return self.request("GET", f"/transfer/verify/{quote(reference, safe='')}")
 
+    def get_refund(self, refund_id: str) -> dict:
+        return self.request("GET", f"/refund/{quote(str(refund_id), safe='')}")
+
     def request_refund(self, *, transaction: str, amount_cents: int, reason: str) -> dict:
         return self.request("POST", "/refund", {
             "transaction": transaction,
