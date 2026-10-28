@@ -68,6 +68,8 @@ def close_account(*, user, confirmation: str, current_password: str = "", reques
         locked = User.objects.select_for_update().get(pk=user.pk)
         if (
             not locked.is_active
+            or locked.is_staff
+            or locked.is_superuser
             or locked.deactivated_at
             or locked.suspended_at
             or AccountDeletionRequest.objects.filter(user=locked).exists()
