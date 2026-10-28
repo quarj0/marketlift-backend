@@ -72,4 +72,31 @@ class PaystackWebhookView(APIView):
                 sync_paystack_transaction.delay(reference)
             except Exception:
                 return Response({"detail": "Webhook queue unavailable."}, status=503)
+
+        # Marketplace commerce uses separate Paystack records and must confirm
+        # paid status directly with Paystack, not from the incoming payload.
+        if event in {"charge.success", "transfer.success", "transfer.failed", "transfer.reversed"}:
+            from commerce.tasks import reconcile_paystack_marketplace_event
+            commerce_reference = (
+                str(data.get("reference") or "").strip()
+            )
+            if commerce_reference:
+                from commerce.models import CommercePayment, Settlement
+                is_commerce = (
+                    CommercePayment.objects.filter(
+                        provider="paystack", order__reference=commerce_reference,
+                    ).exists()
+                    if event == "charge.success"
+                    else Settlement.objects.filter(
+                        provider_transfer_id=commerce_reference,
+                        order__currency="GHS",
+                    ).exists()
+                )
+                if is_commerce:
+                    try:
+                        reconcile_paystack_marketplace_event.delay(
+                            event, commerce_reference, str(data.get("id") or ""),
+                        )
+                    except Exception:
+                        return Response({"detail": "Webhook queue unavailable."}, status=503)
         return Response({"ok": True})

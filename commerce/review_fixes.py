@@ -90,12 +90,14 @@ def _normalize_recipient_account(account: SellerPaymentAccount) -> SellerPayment
 
 
 def activate_seller_payments(*, seller, recipient_payload: dict, payout_method: str):
-    from .stripe_runtime import activate_seller_payments as stripe_activate_seller_payments
-
-    return stripe_activate_seller_payments(
-        seller=seller,
-        recipient_payload=recipient_payload,
-        payout_method=payout_method,
+    if seller.country_code == "GH":
+        from .paystack_runtime import activate_seller_payments as paystack_activate
+        return paystack_activate(
+            seller=seller, recipient_payload=recipient_payload, payout_method=payout_method
+        )
+    from .stripe_runtime import activate_seller_payments as stripe_activate
+    return stripe_activate(
+        seller=seller, recipient_payload=recipient_payload, payout_method=payout_method
     )
 
 @transaction.atomic
@@ -151,7 +153,7 @@ def seller_wallet(seller) -> dict:
         "available_cents": available_cents,
         "payout_requested_cents": payout_requested_cents,
         "paid_out_cents": paid_out_cents,
-        "currency": "BRL",
+        "currency": "GHS" if seller.country_code == "GH" else "BRL",
     }
 
 

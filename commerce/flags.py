@@ -17,6 +17,30 @@ def stripe_commerce_ready() -> bool:
     )
 
 
+def paystack_ghana_commerce_ready() -> bool:
+    return (
+        bool(getattr(settings, "MARKETLIFT_GH_COMMERCE_ENABLED", False))
+        and bool(getattr(settings, "PAYSTACK_SECRET_KEY", ""))
+        and bool(getattr(settings, "MARKETLIFT_PAYMENTS_ENABLED", False))
+    )
+
+
+def commerce_ready_for_country(country_code: str) -> bool:
+    country = str(country_code or "").upper()
+    if country == "GH":
+        return paystack_ghana_commerce_ready()
+    if country == "BR":
+        return stripe_commerce_ready()
+    return False
+
+
+def require_ghana_commerce_ready() -> None:
+    if not paystack_ghana_commerce_ready():
+        raise ValidationError(
+            "Ghana marketplace payments are not enabled or Paystack is not configured."
+        )
+
+
 def require_stripe_commerce_ready() -> None:
     if not stripe_commerce_ready():
         raise ValidationError(
