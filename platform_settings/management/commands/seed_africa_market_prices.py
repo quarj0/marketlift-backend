@@ -51,6 +51,11 @@ class Command(BaseCommand):
         overwrite = bool(options["overwrite"])
         if overwrite and not apply_changes:
             raise CommandError("--overwrite requires --apply.")
+        if overwrite and not options.get("country"):
+            raise CommandError(
+                "--overwrite requires at least one explicit --country to avoid "
+                "replacing every African market price."
+            )
         selected = sorted(set(options.get("country") or AFRICA_PLAN_PRICES))
         markets = Market.objects.in_bulk(selected, field_name="code")
         absent = sorted(set(selected) - set(markets))
@@ -58,6 +63,17 @@ class Command(BaseCommand):
             raise CommandError(
                 f"Missing market catalog rows: {', '.join(absent)}. Run migrations first."
             )
+        # Reject wrong-currency catalog rows before any writes: prices are
+        # local-currency business decisions, not FX-converted numbers.
+        from marketlift.markets.profiles import get_market_profile
+
+        for code in selected:
+            expected_currency = get_market_profile(code).currency
+            if markets[code].currency != expected_currency:
+                raise CommandError(
+                    f"Market {code} is configured in {markets[code].currency}; "
+                    f"expected {expected_currency}. Fix its market configuration first."
+                )
         required_plans = set().union(
             *(AFRICA_PLAN_PRICES[code] for code in selected)
         )
