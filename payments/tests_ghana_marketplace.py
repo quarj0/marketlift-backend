@@ -143,7 +143,7 @@ class GhanaCommerceTests(TestCase):
     @patch("commerce.ghana_payouts.GhanaPaystackClient")
     def test_payout_recipient_stores_only_masked_destination(self, api_cls):
         api_cls.return_value.create_recipient.return_value = {
-            "recipient_code": "RCP_new", "currency": "GHS",
+            "recipient_code": "RCP_new", "currency": "GHS", "active": True,
         }
         account = activate_ghana_seller(
             seller=self.seller,
