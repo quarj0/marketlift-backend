@@ -339,12 +339,15 @@ def _apply_stripe_checkout_result(*, payment_id, result: dict):
 
         lowered = payment.provider_status.lower()
         if lowered in CANCELLED_PROVIDER_STATUSES | FAILED_PROVIDER_STATUSES | {"expired"}:
-            payment.status = (
-                CommercePayment.Status.CANCELLED
-                if lowered in CANCELLED_PROVIDER_STATUSES | {"expired"}
-                else CommercePayment.Status.FAILED
+            from .checkout_reconciliation import close_unpaid_checkout
+
+            close_unpaid_checkout(
+                payment_id=payment.pk,
+                status=lowered,
+                expired=lowered in CANCELLED_PROVIDER_STATUSES | {"expired"},
             )
-            payment.save()
+            payment.refresh_from_db()
+            order.refresh_from_db()
             return order, payment
 
         payment.save()
