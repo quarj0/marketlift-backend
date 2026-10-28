@@ -61,6 +61,36 @@ class GhanaPaystackClient:
             )
         return data
 
+    def list_institutions(self, *, payout_method: str) -> list[dict]:
+        if payout_method not in {"bank_account", "mobile_money"}:
+            raise CommerceProviderError("Unsupported payout method.", retryable=False)
+        kind = "ghipss" if payout_method == "bank_account" else "mobile_money"
+        base = str(getattr(settings, "PAYSTACK_API_BASE_URL", "https://api.paystack.co")).rstrip("/")
+        try:
+            with httpx.Client(timeout=12, follow_redirects=False) as client:
+                response = client.get(
+                    f"{base}/bank",
+                    headers={"Authorization": f"Bearer {self.secret}"},
+                    params={"currency": "GHS", "type": kind, "perPage": 100},
+                )
+                response.raise_for_status()
+                envelope = response.json()
+        except (httpx.HTTPError, ValueError) as exc:
+            raise CommerceProviderError("Could not load Ghana payout providers.") from exc
+        if not isinstance(envelope, dict) or envelope.get("status") is not True:
+            raise CommerceProviderError("Paystack payout providers are unavailable.")
+        rows = envelope.get("data")
+        if not isinstance(rows, list):
+            raise CommerceProviderError("Paystack returned invalid payout providers.")
+        return [
+            {"code": str(row.get("code")), "name": str(row.get("name"))}
+            for row in rows if isinstance(row, dict)
+            and row.get("active", True) is not False
+            and str(row.get("currency") or "GHS") == "GHS"
+            and isinstance(row.get("code"), str)
+            and isinstance(row.get("name"), str)
+        ]
+
     def create_recipient(self, *, name: str, account_number: str,
                          bank_code: str, payout_method: str) -> dict:
         if payout_method not in {"bank_account", "mobile_money"}:
