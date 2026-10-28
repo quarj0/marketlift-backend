@@ -32,6 +32,29 @@ class SellerPayoutAdapter(Protocol):
     def withdraw(self, *, seller) -> dict: ...
 
 
+class GhanaPaystackPayoutAdapter:
+    options = PayoutSetupOptions(
+        provider="paystack",
+        payout_methods=("bank_account", "mobile_money"),
+        onboarding_type="embedded",
+        requires_provider_verification=False,
+    )
+
+    def activate(self, *, seller, recipient_payload: dict, payout_method: str) -> SellerPaymentAccount:
+        from .ghana_payouts import activate_ghana_seller
+        return activate_ghana_seller(
+            seller=seller, recipient_payload=recipient_payload, payout_method=payout_method
+        )
+
+    def refresh(self, *, seller) -> SellerPaymentAccount | None:
+        from .ghana_payouts import refresh_ghana_seller
+        return refresh_ghana_seller(seller=seller)
+
+    def withdraw(self, *, seller) -> dict:
+        from .ghana_payouts import withdraw_ghana_balance
+        return withdraw_ghana_balance(seller=seller)
+
+
 class StripeSellerPayoutAdapter:
     options = PayoutSetupOptions(
         provider="stripe",
@@ -67,6 +90,10 @@ def get_seller_payout_adapter(*, country_code: str) -> SellerPayoutAdapter:
     country = str(country_code or "").strip().upper()
     if country == "BR" and provider == "stripe":
         return StripeSellerPayoutAdapter()
+    if country == "GH":
+        from .flags import require_country_commerce_ready
+        require_country_commerce_ready(country)
+        return GhanaPaystackPayoutAdapter()
     raise ValidationError(
         "Seller payouts are not enabled for this country/provider combination."
     )

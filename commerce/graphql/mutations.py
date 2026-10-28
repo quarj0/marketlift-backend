@@ -29,7 +29,7 @@ from commerce.services import (
 )
 from commerce.services import activate_seller_payments
 from commerce.seller_payouts import get_seller_payout_adapter
-from commerce.stripe_runtime import create_checkout_order
+from commerce.checkout_reliability import create_checkout_order
 
 from .mappers import (
     category_policy_to_type,
@@ -394,7 +394,10 @@ class CommerceMutation:
                         order=order,
                         reason="Admin dispute resolution",
                     )
-                    dispute.status = Dispute.Status.RESOLVED_BUYER
+                    # Paystack refunds are asynchronous: the dispute is not
+                    # resolved until refund.processed confirms buyer repayment.
+                    if order.currency != "GHS":
+                        dispute.status = Dispute.Status.RESOLVED_BUYER
                 elif resolution == "seller":
                     payment = (
                         order.payments.select_for_update()
@@ -432,8 +435,9 @@ class CommerceMutation:
                 else:
                     raise ValidationError({"resolution": "Use 'buyer' or 'seller'."})
 
-                dispute.resolved_at = timezone.now()
-                dispute.save(update_fields=("status", "resolved_at", "updated_at"))
+                if dispute.status != Dispute.Status.OPEN:
+                    dispute.resolved_at = timezone.now()
+                    dispute.save(update_fields=("status", "resolved_at", "updated_at"))
         except (Dispute.DoesNotExist, ValueError) as exc:
             raise not_found_error("Dispute", code="DISPUTE_NOT_FOUND") from exc
         except ValidationError as exc:

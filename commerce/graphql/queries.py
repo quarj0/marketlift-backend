@@ -27,6 +27,8 @@ from commerce.services import (
 )
 from commerce.seller_payouts import get_seller_payout_adapter
 
+from .types import GhanaPayoutInstitutionType
+
 from .mappers import (
     category_policy_to_type,
     dispute_to_type,
@@ -186,7 +188,7 @@ class CommerceQuery:
                 subtotal_cents=subtotal_cents,
                 shipping_amount_cents=shipping_amount_cents,
                 total_cents=subtotal_cents + shipping_amount_cents,
-                currency="BRL",
+                currency="GHS" if listing.seller.country_code == "GH" else "BRL",
             )
         except ValidationError as exc:
             raise validation_error(exc, code="CHECKOUT_QUOTE_VALIDATION_ERROR") from exc
@@ -279,6 +281,24 @@ class CommerceQuery:
             onboarding_type=options.onboarding_type,
             requires_provider_verification=options.requires_provider_verification,
         )
+
+    @strawberry.field
+    def ghana_payout_institutions(
+        self, info: strawberry.Info, payout_method: str
+    ) -> list[GhanaPayoutInstitutionType]:
+        seller = require_seller(info)
+        if seller.country_code != "GH":
+            raise validation_error(ValidationError("Ghana sellers only."), code="MARKET_NOT_SUPPORTED")
+        from commerce.flags import require_country_commerce_ready
+        from commerce.providers.paystack import GhanaPaystackClient
+        try:
+            require_country_commerce_ready("GH")
+            rows = GhanaPaystackClient().list_institutions(payout_method=payout_method)
+        except ValidationError as exc:
+            raise validation_error(exc, code="PAYOUT_CONFIGURATION_ERROR") from exc
+        except CommerceProviderError as exc:
+            raise domain_error("Payout providers are temporarily unavailable.", code="PAYMENT_PROVIDER_ERROR", status=502) from exc
+        return [GhanaPayoutInstitutionType(**row) for row in rows]
 
     @strawberry.field
     def my_seller_payment_account(

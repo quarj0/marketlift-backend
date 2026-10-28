@@ -26,7 +26,8 @@ from .models import (
     Settlement,
     Shipment,
 )
-from .flags import require_stripe_commerce_ready, stripe_commerce_ready
+from .flags import (require_country_commerce_ready, commerce_ready_for_country,
+                    require_stripe_commerce_ready, stripe_commerce_ready)
 from .policy_models import CategoryCommercePolicy, ListingCommerceSettings
 from .providers import get_commerce_provider
 from .providers.base import CommerceProviderError
@@ -97,7 +98,7 @@ def listing_commerce_state(listing: Listing) -> dict:
     reasons: list[str] = []
     if not listing.seller.payment_verified:
         reasons.append("seller_payment_identity_required")
-    if not stripe_commerce_ready():
+    if not commerce_ready_for_country(listing.seller.country_code):
         reasons.append("commerce_not_enabled")
     if policy.mode == CategoryCommercePolicy.Mode.DISABLED:
         reasons.append("category_classified_only")
@@ -107,7 +108,7 @@ def listing_commerce_state(listing: Listing) -> dict:
         reasons.append("seller_not_verified")
     if (
         account is None
-        or account.provider != "stripe"
+        or account.provider != ("paystack" if listing.seller.country_code == "GH" else "stripe")
         or account.status != SellerPaymentAccount.Status.ACTIVE
     ):
         reasons.append("seller_payments_not_active")
@@ -213,7 +214,7 @@ def configure_listing_commerce(
     package_height_cm: int | None = None,
 ) -> ListingCommerceSettings:
     if checkout_enabled:
-        require_stripe_commerce_ready()
+        require_country_commerce_ready(listing.seller.country_code)
         if not listing.seller.payment_verified:
             raise ValidationError("Complete Tier 2 identity verification before enabling online checkout.")
     policy = resolve_category_policy(listing.category)
@@ -311,7 +312,10 @@ def _normalize_shipping_address(
     if not isinstance(shipping_address, dict):
         raise ValidationError({"shippingAddress": "A delivery address is required."})
 
-    required = ("street", "number", "district", "city", "state", "zipCode")
+    country = str(shipping_address.get("country") or "BR").strip().upper()
+    if country not in {"BR", "GH"}:
+        raise ValidationError({"shippingAddress": "Unsupported delivery country."})
+    required = ("street", "number", "district", "city", "state", "zipCode") if country == "BR" else ("street", "district", "city", "state")
     cleaned = {key: str(shipping_address.get(key) or "").strip() for key in required}
     missing = [key for key, value in cleaned.items() if not value]
     if missing:
@@ -325,20 +329,19 @@ def _normalize_shipping_address(
         )
 
     cleaned["state"] = cleaned["state"].upper()
-    if len(cleaned["state"]) != 2:
-        raise ValidationError(
-            {"shippingAddress": "State must be a two-letter UF code."}
-        )
-    zip_digits = "".join(ch for ch in cleaned["zipCode"] if ch.isdigit())
-    if len(zip_digits) != 8:
-        raise ValidationError({"shippingAddress": "Enter a valid eight-digit CEP."})
-    cleaned["zipCode"] = zip_digits
-    country = str(shipping_address.get("country") or "BR").strip().upper()
-    if country != "BR":
-        raise ValidationError(
-            {"shippingAddress": "Commerce delivery is currently Brazil-only."}
-        )
-    cleaned["country"] = "BR"
+    if country == "BR":
+        if len(cleaned["state"]) != 2:
+            raise ValidationError({"shippingAddress": "State must be a two-letter UF code."})
+        zip_digits = "".join(ch for ch in cleaned["zipCode"] if ch.isdigit())
+        if len(zip_digits) != 8:
+            raise ValidationError({"shippingAddress": "Enter a valid eight-digit CEP."})
+        cleaned["zipCode"] = zip_digits
+    else:
+        cleaned["number"] = str(shipping_address.get("number") or "").strip()
+        cleaned["zipCode"] = str(shipping_address.get("zipCode") or "").strip()
+        if len(cleaned["state"]) > 80:
+            raise ValidationError({"shippingAddress": "Select a valid Ghana region."})
+    cleaned["country"] = country
     complement = str(shipping_address.get("complement") or "").strip()
     if complement:
         cleaned["complement"] = complement
@@ -388,9 +391,9 @@ def create_checkout_order(
     card_id: str | None,
     idempotency_key: str,
 ) -> tuple[Order, CommercePayment]:
-    from .stripe_runtime import create_checkout_order as stripe_create_checkout_order
+    from .checkout_reliability import create_checkout_order as country_checkout_order
 
-    return stripe_create_checkout_order(
+    return country_checkout_order(
         buyer=buyer,
         listing_id=listing_id,
         quantity=quantity,
@@ -620,7 +623,7 @@ def seller_wallet(seller) -> dict:
         "available_cents": available_cents,
         "payout_requested_cents": payout_requested_cents,
         "paid_out_cents": paid_out_cents,
-        "currency": "BRL",
+        "currency": "GHS" if seller.country_code == "GH" else "BRL",
     }
 
 
@@ -690,6 +693,9 @@ def refund_order(*, order: Order, reason: str = "") -> Order:
         raise ValidationError(
             "Seller payout has already started; refund requires manual financial recovery."
         )
+    if payment.provider == "paystack":
+        from .ghana_checkout import request_ghana_refund
+        return request_ghana_refund(order=order, reason=reason)
     provider = get_commerce_provider()
     provider.cancel_charge(payment.provider_charge_id)
     return finalize_order_refund(
