@@ -59,6 +59,9 @@ jobs:
           uv sync --frozen
           uv run python manage.py check
           uv run python manage.py makemigrations --check --dry-run
+          # A focused repro first distinguishes a local regression from
+          # cross-test state contamination before running the full suite.
+          uv run python manage.py test payments.tests_ghana_marketplace.GhanaCommerceTests.test_withdrawal_is_pending_until_paystack_confirms_success
           uv run python manage.py test
 
   deploy:
