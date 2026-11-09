@@ -90,19 +90,28 @@ jobs:
             fi
           done
 
-          install -d -m 700 "$HOME/.ssh"
-          printf '%s\n' "$CONTABO_SSH_PRIVATE_KEY" > "$HOME/.ssh/marketlift_deploy"
-          chmod 600 "$HOME/.ssh/marketlift_deploy"
-          printf '%s\n' "$CONTABO_SSH_KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
-          chmod 600 "$HOME/.ssh/known_hosts"
+          # Persist neither deployment keys nor known-host files in the
+          # self-hosted runner's home between jobs.
+          ssh_dir="$(mktemp -d "${RUNNER_TEMP:-/tmp}/marketlift-deploy-XXXXXX")"
+          trap 'rm -rf "$ssh_dir"' EXIT
+          printf '%s\n' "$CONTABO_SSH_PRIVATE_KEY" > "$ssh_dir/key"
+          printf '%s\n' "$CONTABO_SSH_KNOWN_HOSTS" > "$ssh_dir/known_hosts"
+          chmod 600 "$ssh_dir/key" "$ssh_dir/known_hosts"
 
           # Only forward Coolify's localhost-bound port; no remote shell access.
-          ssh -fN -o BatchMode=yes -o IdentitiesOnly=yes \
+          ssh -N -o BatchMode=yes -o IdentitiesOnly=yes \
             -o StrictHostKeyChecking=yes -o ExitOnForwardFailure=yes \
             -o ConnectTimeout=20 -o ServerAliveInterval=20 \
-            -i "$HOME/.ssh/marketlift_deploy" \
+            -o UserKnownHostsFile="$ssh_dir/known_hosts" -i "$ssh_dir/key" \
             -L 127.0.0.1:18000:127.0.0.1:8000 \
-            "deploy@${CONTABO_HOST}"
+            "deploy@${CONTABO_HOST}" &
+          ssh_pid=$!
+          trap 'kill "$ssh_pid" 2>/dev/null || true; rm -rf "$ssh_dir"' EXIT
+          for attempt in {1..20}; do
+            if (echo > /dev/tcp/127.0.0.1/18000) >/dev/null 2>&1; then break; fi
+            kill -0 "$ssh_pid" 2>/dev/null || exit 1
+            sleep 1
+          done
 
           # A successful response means deployment has been queued, not
           # necessarily that the release has passed its health checks.
@@ -155,20 +164,27 @@ jobs:
             exit 0
           fi
 
-          install -d -m 700 "$HOME/.ssh"
-          printf '%s\n' "$CONTABO_DEV_SSH_PRIVATE_KEY" > "$HOME/.ssh/marketlift_dev_deploy"
-          chmod 600 "$HOME/.ssh/marketlift_dev_deploy"
-          printf '%s\n' "$CONTABO_DEV_SSH_KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
-          chmod 600 "$HOME/.ssh/known_hosts"
+          ssh_dir="$(mktemp -d "${RUNNER_TEMP:-/tmp}/marketlift-dev-deploy-XXXXXX")"
+          trap 'rm -rf "$ssh_dir"' EXIT
+          printf '%s\n' "$CONTABO_DEV_SSH_PRIVATE_KEY" > "$ssh_dir/key"
+          printf '%s\n' "$CONTABO_DEV_SSH_KNOWN_HOSTS" > "$ssh_dir/known_hosts"
+          chmod 600 "$ssh_dir/key" "$ssh_dir/known_hosts"
 
           # Coolify API is bound to localhost on the Contabo VPS.
           # SSH tunnelling leaves it private and requires no public API port.
-          ssh -fN -o BatchMode=yes -o IdentitiesOnly=yes \
+          ssh -N -o BatchMode=yes -o IdentitiesOnly=yes \
             -o StrictHostKeyChecking=yes -o ExitOnForwardFailure=yes \
             -o ConnectTimeout=20 -o ServerAliveInterval=20 \
-            -i "$HOME/.ssh/marketlift_dev_deploy" \
+            -o UserKnownHostsFile="$ssh_dir/known_hosts" -i "$ssh_dir/key" \
             -L 127.0.0.1:18001:127.0.0.1:8000 \
-            "deploy@${CONTABO_DEV_HOST}"
+            "deploy@${CONTABO_DEV_HOST}" &
+          ssh_pid=$!
+          trap 'kill "$ssh_pid" 2>/dev/null || true; rm -rf "$ssh_dir"' EXIT
+          for attempt in {1..20}; do
+            if (echo > /dev/tcp/127.0.0.1/18001) >/dev/null 2>&1; then break; fi
+            kill -0 "$ssh_pid" 2>/dev/null || exit 1
+            sleep 1
+          done
 
           # The read-only token verifies this UUID is exactly the staging
           # application, not production. The separate deploy token only queues.
