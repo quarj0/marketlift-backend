@@ -735,7 +735,8 @@ class DiditVerificationTests(TestCase):
         )
         self.user.is_staff = True
         self.user.save(update_fields=["is_staff"])
-        self.client.force_login(self.user)
+        from marketlift.admin_test_helpers import enable_admin_client_session
+        enable_admin_client_session(self.client, self.user)
         admin = self.client.post(
             "/graphql/",
             {
@@ -743,6 +744,7 @@ class DiditVerificationTests(TestCase):
                 "variables": {"id": str(item.pk)},
             },
             content_type="application/json",
+            HTTP_X_MARKETLIFT_SURFACE="admin",
         )
         self.assertIn("HTTP 404", admin.json()["errors"][0]["message"])
         seller = self.client.post(
@@ -798,6 +800,7 @@ class DiditTransportTests(SimpleTestCase):
                     last_name="de One",
                     birth_date=DOB,
                     workflow_id="workflow-test",
+                    identity_country_code="BR",
                 )
             )
             expected = client.request.call_args.kwargs["json"]["expected_details"]
