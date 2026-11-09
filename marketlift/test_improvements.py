@@ -1,3 +1,4 @@
+from marketlift.admin_test_helpers import admin_info
 from types import SimpleNamespace
 from unittest.mock import patch
 from django.core.cache import cache
@@ -41,7 +42,7 @@ class AdminPagingTests(TestCase):
         )
 
     def test_all_records_accessible_with_matching_total_and_search(self):
-        info = SimpleNamespace(context=SimpleNamespace(user=self.staff))
+        info = admin_info(self.staff)
         query = AdminPaginationQuery()
         page = query.admin_record_page(
             info, area="users", q="Customer", limit=25, offset=225
@@ -55,13 +56,13 @@ class AdminPagingTests(TestCase):
     def test_graphql_contract_and_area_permission(self):
         query = 'query { adminRecordPage(area:"users",limit:5) { totalCount adminUsers { id name } } }'
         result = schema.execute_sync(
-            query, context_value=SimpleNamespace(user=self.staff)
+            query, context_value=admin_info(self.staff).context
         )
         self.assertIsNone(result.errors)
         self.assertEqual(len(result.data["adminRecordPage"]["adminUsers"]), 5)
         self.staff.admin_role = "finance"
         denied = schema.execute_sync(
-            query, context_value=SimpleNamespace(user=self.staff)
+            query, context_value=admin_info(self.staff).context
         )
         self.assertTrue(denied.errors)
 
@@ -142,7 +143,7 @@ class SitemapAndExportTests(TestCase):
     ):
         self.owner.is_staff = True
         self.owner.admin_role = "admin"
-        info = SimpleNamespace(context=SimpleNamespace(user=self.owner))
+        info = admin_info(self.owner)
         page = AdminPaginationQuery().admin_record_page(
             info, area="sellers", status="pending"
         )
@@ -178,7 +179,7 @@ class SitemapAndExportTests(TestCase):
         ModerationCase.objects.create(listing=listing, review_reason="Review listing")
         self.owner.is_staff = True
         self.owner.admin_role = "admin"
-        info = SimpleNamespace(context=SimpleNamespace(user=self.owner))
+        info = admin_info(self.owner)
         query = AdminPaginationQuery()
         page = query.admin_record_page(info, area="listings", record_id=str(listing.pk))
         self.assertEqual(page.admin_listings[0].report_count, 1)
