@@ -535,7 +535,7 @@ class StripeProviderSdkTests(TestCase):
                     idempotency_key="stable",
                 )
         output = " ".join(logs.output)
-        self.assertIn("operation=create_account", output)
+        self.assertIn("operation=create_recipient_only_account", output)
         self.assertIn("http_status=400", output)
         self.assertIn("code=account_invalid", output)
         self.assertNotIn("private applicant", output)
@@ -569,24 +569,29 @@ class StripeProviderSdkTests(TestCase):
         self.assertNotIn("type", params)
         self.assertEqual(params["dashboard"], "express")
         self.assertEqual(params["identity"], {"country": "br"})
-        self.assertEqual(
-            params["defaults"]["responsibilities"],
-            {
-                "fees_collector": "application",
-                "losses_collector": "application",
-            },
-        )
+        # Recipient-only is the preferred Stripe Accounts v2 configuration.
+        # A merchant configuration is requested only after an explicit provider
+        # capability dependency error.
+        self.assertNotIn("defaults", params)
+        self.assertNotIn("merchant", params["configuration"])
         self.assertTrue(
             params["configuration"]["recipient"]["capabilities"][
                 "stripe_balance"
             ]["stripe_transfers"]["requested"]
         )
-        self.assertTrue(params["configuration"]["merchant"]["capabilities"]["card_payments"]["requested"])
         self.assertEqual(options["idempotency_key"], "seller-account:test")
-        stripe_client.v2.core.account_links.create.return_value = {"url": "https://connect.stripe.com/setup/test"}
+        stripe_client.v2.core.accounts.retrieve.return_value = {
+            "configuration": {"recipient": {}}
+        }
+        stripe_client.v2.core.account_links.create.return_value = {
+            "url": "https://connect.stripe.com/setup/test"
+        }
         provider.create_kyc_link(result["id"])
         onboarding = stripe_client.v2.core.account_links.create.call_args.args[0]
-        self.assertEqual(onboarding["use_case"]["account_onboarding"]["configurations"], ["merchant", "recipient"])
+        self.assertEqual(
+            onboarding["use_case"]["account_onboarding"]["configurations"],
+            ["recipient"],
+        )
 
     @patch("commerce.providers.stripe.StripeClient")
     def test_checkout_keeps_seller_transfer_out_of_initial_charge(
