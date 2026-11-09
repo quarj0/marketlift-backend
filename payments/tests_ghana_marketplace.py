@@ -177,6 +177,8 @@ class GhanaCommerceTests(TestCase):
         order.settlement.refresh_from_db()
         self.assertEqual(order.settlement.status, Settlement.Status.PAID)
         self.assertEqual(LedgerEntry.objects.filter(kind=LedgerEntry.Kind.SELLER_PAYOUT).count(), 1)
+        self.seller.refresh_from_db()
+        self.assertEqual(self.seller.country_code, "GH")
         self.assertEqual(seller_wallet(self.seller)["currency"], "GHS")
         reconcile_transfer(reference=reference, row={"status": "success"})
         self.assertEqual(LedgerEntry.objects.filter(kind=LedgerEntry.Kind.SELLER_PAYOUT).count(), 1)
