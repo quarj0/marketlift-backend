@@ -29,6 +29,19 @@ from verifications.models import VerificationSubmission, VerifiedIdentityClaim
 )
 class GhanaDiditTest(TestCase):
     def setUp(self):
+        from platform_settings.models import Market
+        from marketlift.markets.service import invalidate_market_cache
+
+        # Markets are now controlled by the DB-backed catalog, not just
+        # override_settings. Enable Ghana only inside this isolated test case.
+        self.assertEqual(
+            Market.objects.filter(code="GH").update(
+                is_enabled=True, identity_provider="didit"
+            ),
+            1,
+        )
+        invalidate_market_cache()
+        self.addCleanup(invalidate_market_cache)
         self.user = get_user_model().objects.create_user(
             email="ghana-didit-test@example.com",
             full_name="Example Seller",
