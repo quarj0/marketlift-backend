@@ -21,7 +21,7 @@ from commerce.ghana_payouts import activate_ghana_seller, withdraw_ghana_balance
 from commerce.models import CommercePayment, LedgerEntry, Order, SellerPaymentAccount, Settlement
 from commerce.policy_models import CategoryCommercePolicy, ListingCommerceSettings
 from commerce.providers.base import CommerceProviderError
-from commerce.services import listing_commerce_state, seller_wallet
+from commerce.services import activate_seller_payments, listing_commerce_state, seller_wallet
 from listings.models import Listing
 from sellers.models import SellerProfile
 
@@ -145,7 +145,9 @@ class GhanaCommerceTests(TestCase):
         api_cls.return_value.create_recipient.return_value = {
             "recipient_code": "RCP_new", "currency": "GHS", "active": True,
         }
-        account = activate_ghana_seller(
+        # Test the same public service entry point used by the GraphQL mutation.
+        # A Ghana seller must reach Paystack instead of Stripe Connect.
+        account = activate_seller_payments(
             seller=self.seller,
             recipient_payload={"account_number": "0241234567", "bank_code": "MTN"},
             payout_method="mobile_money",
