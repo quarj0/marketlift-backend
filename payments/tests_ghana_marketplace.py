@@ -179,18 +179,7 @@ class GhanaCommerceTests(TestCase):
         self.assertEqual(LedgerEntry.objects.filter(kind=LedgerEntry.Kind.SELLER_PAYOUT).count(), 1)
         self.seller.refresh_from_db()
         self.assertEqual(self.seller.country_code, "GH")
-        wallet = seller_wallet(self.seller)
-        from inspect import getsource
-
-        self.assertEqual(
-            wallet["currency"],
-            "GHS",
-            "Ghana wallet currency disagrees with seller's persisted country: "
-            f"country={self.seller.country_code!r}, "
-            f"wallet={wallet!r}, "
-            f"wallet_fn={seller_wallet.__module__}.{seller_wallet.__qualname__}, "
-            f"source={getsource(seller_wallet)!r}",
-        )
+        self.assertEqual(seller_wallet(self.seller)["currency"], "GHS")
         reconcile_transfer(reference=reference, row={"status": "success"})
         self.assertEqual(LedgerEntry.objects.filter(kind=LedgerEntry.Kind.SELLER_PAYOUT).count(), 1)
 

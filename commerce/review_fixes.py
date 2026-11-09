@@ -151,7 +151,7 @@ def seller_wallet(seller) -> dict:
         "available_cents": available_cents,
         "payout_requested_cents": payout_requested_cents,
         "paid_out_cents": paid_out_cents,
-        "currency": "BRL",
+        "currency": "GHS" if seller.country_code == "GH" else "BRL",
     }
 
 
