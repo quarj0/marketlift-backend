@@ -284,6 +284,18 @@ class StripeCommerceProvider(CommerceProvider):
             operation_name="checkout_session_retrieve",
         )
 
+    def get_payment_intent(self, intent_id: str) -> dict:
+        """Retrieve the charge belonging to a paid hosted checkout."""
+        if not isinstance(intent_id, str) or not intent_id.startswith("pi_"):
+            raise CommerceProviderError(
+                "Invalid Stripe PaymentIntent identifier.", retryable=False
+            )
+        return self._call(
+            self.stripe_client.v1.payment_intents.retrieve,
+            intent_id,
+            operation_name="payment_intent_retrieve",
+        )
+
     def create_order(self, *, payload: dict, idempotency_key: str) -> dict:
         """Create hosted Checkout on the Marketlift platform account.
 

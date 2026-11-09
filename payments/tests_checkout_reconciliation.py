@@ -91,16 +91,66 @@ class CheckoutReconciliationTests(TestCase):
         provider.return_value.get_checkout_session.return_value = self.session(
             status="complete", payment_status="paid",
         )
+        provider.return_value.get_payment_intent.return_value = {
+            "id": "pi_test_abc", "status": "succeeded",
+            "amount_received": self.order.total_cents,
+            "currency": "brl", "latest_charge": "ch_test_reconciled",
+        }
         self.assertEqual(reconcile_pending_checkout(self.order.pk), "approved")
         self.payment.refresh_from_db()
         self.order.refresh_from_db()
         self.settlement.refresh_from_db()
         self.stock.refresh_from_db()
         self.assertEqual(self.payment.status, CommercePayment.Status.APPROVED)
+        self.assertEqual(self.payment.provider_charge_id, "ch_test_reconciled")
         self.assertEqual(self.order.status, Order.Status.AWAITING_SELLER)
         self.assertEqual(self.settlement.status, Settlement.Status.HELD)
         self.assertEqual(self.stock.stock_quantity, 1)
         self.assertEqual(reconcile_pending_checkout(self.order.pk), "approved")
+
+    @patch("commerce.providers.stripe.StripeCommerceProvider")
+    def test_paid_session_without_charge_is_reconciled_only_after_charge_exists(
+        self, provider
+    ):
+        provider.return_value.get_checkout_session.return_value = self.session(
+            status="complete", payment_status="paid"
+        )
+        intent = {
+            "id": "pi_test_abc", "status": "succeeded",
+            "amount_received": self.order.total_cents, "currency": "brl",
+            "latest_charge": None,
+        }
+        provider.return_value.get_payment_intent.return_value = intent
+        self.assertEqual(
+            reconcile_pending_checkout(self.order.pk), "needs_charge_reference"
+        )
+        self.payment.refresh_from_db()
+        self.assertEqual(self.payment.status, CommercePayment.Status.PENDING)
+        self.assertFalse(self.payment.provider_charge_id)
+
+        provider.return_value.get_payment_intent.return_value = {
+            **intent, "latest_charge": {"id": "ch_test_later"}
+        }
+        self.assertEqual(reconcile_pending_checkout(self.order.pk), "approved")
+        self.payment.refresh_from_db()
+        self.assertEqual(self.payment.provider_charge_id, "ch_test_later")
+        self.assertEqual(self.payment.status, CommercePayment.Status.APPROVED)
+
+    @patch("commerce.providers.stripe.StripeCommerceProvider")
+    def test_stripe_payment_intent_mismatch_never_approves_checkout(self, provider):
+        provider.return_value.get_checkout_session.return_value = self.session(
+            status="complete", payment_status="paid"
+        )
+        provider.return_value.get_payment_intent.return_value = {
+            "id": "pi_test_abc", "status": "succeeded",
+            "amount_received": self.order.total_cents, "currency": "ghs",
+            "latest_charge": "ch_wrong_currency",
+        }
+        with self.assertRaises(CommerceProviderError):
+            reconcile_pending_checkout(self.order.pk)
+        self.payment.refresh_from_db()
+        self.assertEqual(self.payment.status, CommercePayment.Status.PENDING)
+        self.assertFalse(self.payment.provider_charge_id)
 
     @patch("commerce.providers.stripe.StripeCommerceProvider")
     def test_expired_provider_session_cancels_order_and_releases_stock_once(self, provider):

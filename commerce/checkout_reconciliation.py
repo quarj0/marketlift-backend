@@ -59,7 +59,8 @@ def reconcile_stripe_checkout(payment: CommercePayment) -> str:
 
     if not payment.provider_order_id:
         return "needs_provider_session"
-    session = StripeCommerceProvider().get_checkout_session(payment.provider_order_id)
+    provider = StripeCommerceProvider()
+    session = provider.get_checkout_session(payment.provider_order_id)
     order = payment.order
     metadata = session.get("metadata") or {}
     if not isinstance(metadata, dict):
@@ -94,6 +95,44 @@ def reconcile_stripe_checkout(payment: CommercePayment) -> str:
     status = str(session.get("status") or "").lower()
     payment_status = str(session.get("payment_status") or "").lower()
     if status == "complete" and payment_status == "paid":
+        intent = session.get("payment_intent")
+        intent_id = (
+            str(intent.get("id") or "")
+            if isinstance(intent, dict)
+            else str(intent or "")
+        )
+        if not intent_id.startswith("pi_"):
+            return "needs_payment_intent"
+
+        # A paid Checkout Session may arrive without any charge webhook.
+        # Do not approve it until we have a real refundable charge reference.
+        intent_data = provider.get_payment_intent(intent_id)
+        try:
+            received = int(intent_data.get("amount_received"))
+        except (TypeError, ValueError, AttributeError):
+            received = -1
+        if (
+            not isinstance(intent_data, dict)
+            or str(intent_data.get("id") or "") != intent_id
+            or str(intent_data.get("status") or "").lower() != "succeeded"
+            or str(intent_data.get("currency") or "").upper() != order.currency
+            or received != order.total_cents
+        ):
+            raise CommerceProviderError(
+                "Stripe PaymentIntent verification does not match this order.",
+                retryable=False,
+            )
+        charge = intent_data.get("latest_charge")
+        charge_id = (
+            str(charge.get("id") or "")
+            if isinstance(charge, dict)
+            else str(charge or "")
+        )
+        if not charge_id.startswith("ch_"):
+            # The charge may not have propagated to the read endpoint yet.
+            # Leave checkout pending so a future reconciliation can retry.
+            return "needs_charge_reference"
+
         with transaction.atomic():
             locked = CommercePayment.objects.select_for_update().get(pk=payment.pk)
             current_order = Order.objects.select_for_update().get(pk=locked.order_id)
@@ -104,16 +143,12 @@ def reconcile_stripe_checkout(payment: CommercePayment) -> str:
                 or current_order.status != Order.Status.PENDING_PAYMENT
             ):
                 return "already_final"
-            intent = session.get("payment_intent")
-            intent_id = (
-                str(intent.get("id") or "")
-                if isinstance(intent, dict)
-                else str(intent or "")
-            )
             locked.provider_transaction_id = intent_id
+            locked.provider_charge_id = charge_id
             locked.provider_status = "paid"
             locked.save(update_fields=(
-                "provider_transaction_id", "provider_status", "updated_at",
+                "provider_transaction_id", "provider_charge_id",
+                "provider_status", "updated_at",
             ))
             approve_commerce_payment(locked)
         return "approved"
@@ -219,7 +254,10 @@ def reconcile_stale_checkouts(*, limit: int = 40) -> dict:
             ).first()
             if before != after:
                 counts["changed"] += 1
-            elif result in {"needs_provider_session", "unconfirmed"}:
+            elif result in {
+                "needs_provider_session", "needs_payment_intent",
+                "needs_charge_reference", "unconfirmed",
+            }:
                 counts["uncertain"] += 1
         except Exception as exc:
             # Keep PII and provider payloads out of logs. Error class and
