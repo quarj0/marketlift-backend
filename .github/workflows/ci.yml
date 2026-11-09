@@ -1,67 +1,71 @@
 name: CI
 
 on:
+  # Do not run unreviewed feature-branch pushes on a persistent server.
   push:
+    branches: [dev, master]
   pull_request:
+    branches: [dev, master]
 
 permissions:
   contents: read
 
+concurrency:
+  group: marketlift-backend-ci-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   verify:
-    runs-on: ubuntu-latest
-    services:
-      postgres:
-        image: postgis/postgis:17-3.5-alpine
-        env:
-          POSTGRES_DB: marketlift
-          POSTGRES_USER: marketlift
-          POSTGRES_PASSWORD: marketlift
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U marketlift -d marketlift"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 10
-      redis:
-        image: redis:7-alpine
-        ports:
-          - 6379:6379
-        options: >-
-          --health-cmd "redis-cli ping"
-          --health-interval 5s
-          --health-timeout 3s
-          --health-retries 10
+    # On the shared VPS, only repo-local PRs authored by the owner are trusted.
+    # Fork PRs / external authors must use disposable infrastructure instead.
+    if: >-
+      github.event_name != 'pull_request' ||
+      (github.event.pull_request.head.repo.full_name == github.repository &&
+       github.event.pull_request.user.login == 'quarj0')
+    runs-on: [self-hosted, linux, x64, marketlift-backend-ci]
+    timeout-minutes: 45
     env:
-      DATABASE_URL: postgresql://marketlift:marketlift@127.0.0.1:5432/marketlift
-      REDIS_URL: redis://127.0.0.1:6379/0
+      CI: "true"
       EMAIL_BACKEND: django.core.mail.backends.locmem.EmailBackend
       MARKETLIFT_PAYMENTS_ENABLED: "false"
+      MARKETLIFT_COMMERCE_ENABLED: "false"
+      MARKETLIFT_GH_COMMERCE_ENABLED: "false"
+      MARKETLIFT_GH_IDENTITY_LIVE_ENABLED: "false"
       MARKETLIFT_CPF_VERIFICATION_ENABLED: "false"
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout without persistent repository credentials
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: astral-sh/setup-uv@v6
         with:
           enable-cache: true
-      - name: Install GeoDjango system dependencies
+      - name: Verify isolation and available GeoDjango libraries
+        shell: bash
         run: |
-          sudo apt-get update
-          sudo apt-get install --yes --no-install-recommends \
-            binutils \
-            gdal-bin \
-            libgdal-dev \
-            libgeos-dev
-      - run: uv sync --frozen
-      - run: uv run python manage.py check
-      - run: uv run python manage.py makemigrations --check --dry-run
-      - run: uv run python manage.py test
+          set -euo pipefail
+          test ! -r /var/run/docker.sock
+          test -r "$HOME/.config/marketlift-ci/services.env"
+          command -v gdal-config
+          command -v geos-config
+          gdal-config --version
+      - name: Django checks, migrations and tests against isolated CI services
+        shell: bash
+        run: |
+          set -euo pipefail
+          set -a
+          source "$HOME/.config/marketlift-ci/services.env"
+          set +a
+          uv sync --frozen
+          uv run python manage.py check
+          uv run python manage.py makemigrations --check --dry-run
+          uv run python manage.py test
 
   deploy:
     name: Queue Coolify production deployment
     needs: verify
     if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/master' }}
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, linux, x64, marketlift-backend-ci]
     environment: production
     concurrency:
       group: marketlift-api-production
@@ -111,7 +115,7 @@ jobs:
     name: Queue Coolify development deployment
     needs: verify
     if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/dev' }}
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, linux, x64, marketlift-backend-ci]
     environment: development
     concurrency:
       group: marketlift-api-development
