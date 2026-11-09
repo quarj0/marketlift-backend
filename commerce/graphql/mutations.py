@@ -427,6 +427,13 @@ class CommerceMutation:
                     if order.currency != "GHS":
                         dispute.status = Dispute.Status.RESOLVED_BUYER
                 elif resolution == "seller":
+                    # The buyer refund may have been accepted upstream even if
+                    # its acknowledgement timed out. Never reopen a payout
+                    # while a Paystack refund intent exists.
+                    if order.status in {Order.Status.REFUND_PENDING, Order.Status.REFUNDED}:
+                        raise ValidationError(
+                            "A buyer refund has started; seller proceeds cannot be released."
+                        )
                     payment = (
                         order.payments.select_for_update()
                         .order_by("-created_at")

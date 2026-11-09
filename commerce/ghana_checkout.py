@@ -1,6 +1,8 @@
 """GHS buyer checkout and Paystack transaction/refund reconciliation."""
 from __future__ import annotations
 
+import logging
+
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import transaction, models
@@ -15,6 +17,8 @@ from .services import (
     _normalize_shipping_address, _scoped_checkout_idempotency_key,
     _validate_checkout_replay, approve_commerce_payment, finalize_order_refund,
 )
+
+logger = logging.getLogger(__name__)
 
 
 def create_ghana_checkout(
@@ -125,46 +129,118 @@ def reconcile_ghana_charge(reference: str) -> str:
         return status
 
 
-def request_ghana_refund(*, order: Order, reason: str) -> Order:
-    # Customer refunds remain possible even after emergency checkout shutdown.
-    # Authorization and payout-state checks below remain enforced.
-    payment = order.payments.filter(
-        provider="paystack", status=CommercePayment.Status.APPROVED,
-    ).order_by("-created_at").first()
-    if not payment or not payment.provider_charge_id:
-        raise ValidationError("No refundable Ghana payment exists.")
-    settlement = Settlement.objects.get(order=order)
-    if settlement.status in {Settlement.Status.PAID, Settlement.Status.PAYOUT_REQUESTED}:
-        raise ValidationError("Payout has begun. Contact support for financial recovery.")
-    if order.status == Order.Status.REFUND_PENDING:
-        return order
+def _submit_ghana_refund_after_commit(
+    *, order_id, payment_id, transaction_id: str, amount_cents: int, reason: str
+) -> None:
+    """Submit only after the outermost transaction commits the refund hold.
 
-    # Mark funds held before calling Paystack so a concurrent payout cannot run.
-    with transaction.atomic():
-        locked = Order.objects.select_for_update().get(pk=order.pk)
-        reserved = Settlement.objects.select_for_update().get(order=locked)
-        if reserved.status in {Settlement.Status.PAID, Settlement.Status.PAYOUT_REQUESTED}:
-            raise ValidationError("Seller payout is already in progress.")
-        locked.status = Order.Status.REFUND_PENDING
-        locked.save(update_fields=("status", "updated_at"))
-        reserved.status = Settlement.Status.BLOCKED
-        reserved.release_after = None
-        reserved.save(update_fields=("status", "release_after", "updated_at"))
+    If Paystack times out after accepting the refund, do not retry blindly:
+    keep the settlement blocked for webhook reconciliation or manual review.
+    """
     try:
         row = GhanaPaystackClient().request_refund(
-            transaction=payment.provider_charge_id, amount_cents=order.total_cents,
+            transaction=transaction_id,
+            amount_cents=amount_cents,
             reason=reason or "Marketlift buyer protection",
         )
-    except CommerceProviderError:
-        # Fail closed: an uncertain refund must be resolved by Paystack/webhook,
-        # never auto-release the seller settlement.
-        raise
-    data = dict(payment.checkout_data or {})
-    data["refund_id"] = str(row.get("id") or "")
-    payment.checkout_data = data
-    payment.provider_status = "refund_pending"
-    payment.save(update_fields=("checkout_data", "provider_status", "updated_at"))
-    return order
+        refund_id = str(row.get("id") or "").strip()
+        if not refund_id:
+            raise CommerceProviderError(
+                "Paystack did not return a refund reference.", retryable=True
+            )
+    except Exception as exc:
+        # The order/settlement hold has already committed. Never undo it on an
+        # uncertain provider response, and do not log provider payloads or PII.
+        logger.warning(
+            "ghana_refund_submission_needs_review order_id=%s error_type=%s",
+            order_id, type(exc).__name__,
+        )
+        with transaction.atomic():
+            locked_order = Order.objects.select_for_update().get(pk=order_id)
+            locked_payment = CommercePayment.objects.select_for_update().get(
+                pk=payment_id
+            )
+            if (
+                locked_order.status == Order.Status.REFUND_PENDING
+                and locked_payment.status == CommercePayment.Status.APPROVED
+            ):
+                locked_payment.provider_status = "refund_review_required"
+                locked_payment.save(update_fields=("provider_status", "updated_at"))
+        return
+
+    with transaction.atomic():
+        locked_order = Order.objects.select_for_update().get(pk=order_id)
+        locked_payment = CommercePayment.objects.select_for_update().get(pk=payment_id)
+        # A fast, verified webhook may already have finalized the refund.
+        if (
+            locked_order.status != Order.Status.REFUND_PENDING
+            or locked_payment.status != CommercePayment.Status.APPROVED
+        ):
+            return
+        data = dict(locked_payment.checkout_data or {})
+        data["refund_id"] = refund_id
+        locked_payment.checkout_data = data
+        locked_payment.provider_status = "refund_pending"
+        locked_payment.save(
+            update_fields=("checkout_data", "provider_status", "updated_at")
+        )
+
+
+def request_ghana_refund(*, order: Order, reason: str) -> Order:
+    """Commit a durable hold before initiating a non-idempotent Paystack refund.
+
+    This is safe even when called inside the administrator mutation's outer
+    atomic block. Multiple requests for a pending order register only one
+    provider submission. An ambiguous outcome requires reconciliation.
+    """
+    with transaction.atomic():
+        locked = Order.objects.select_for_update().get(pk=order.pk)
+        if locked.status == Order.Status.REFUND_PENDING:
+            return locked
+        if locked.currency != "GHS" or locked.status == Order.Status.REFUNDED:
+            raise ValidationError("No refundable Ghana order exists.")
+
+        payment = (
+            locked.payments.select_for_update()
+            .filter(
+                provider="paystack", status=CommercePayment.Status.APPROVED
+            )
+            .order_by("-created_at")
+            .first()
+        )
+        if not payment or not payment.provider_charge_id:
+            raise ValidationError("No refundable Ghana payment exists.")
+
+        settlement = Settlement.objects.select_for_update().get(order=locked)
+        if settlement.status in {
+            Settlement.Status.PAID, Settlement.Status.PAYOUT_REQUESTED
+        }:
+            raise ValidationError(
+                "Payout has begun. Contact support for financial recovery."
+            )
+
+        locked.status = Order.Status.REFUND_PENDING
+        locked.save(update_fields=("status", "updated_at"))
+        settlement.status = Settlement.Status.BLOCKED
+        settlement.release_after = None
+        settlement.save(
+            update_fields=("status", "release_after", "updated_at")
+        )
+        payment.provider_status = "refund_submission_pending"
+        payment.save(update_fields=("provider_status", "updated_at"))
+
+        # Django executes this after the *outermost* transaction commits.
+        # Do not contact Paystack while an admin mutation can still roll back
+        # the refund intent and allow seller payouts.
+        transaction.on_commit(
+            lambda oid=locked.pk, pid=payment.pk, tid=payment.provider_charge_id,
+            amount=locked.total_cents, note=(reason or "")[:200]:
+            _submit_ghana_refund_after_commit(
+                order_id=oid, payment_id=pid, transaction_id=tid,
+                amount_cents=amount, reason=note,
+            )
+        )
+        return locked
 
 
 def reconcile_ghana_refund(*, data: dict, event: str) -> bool:

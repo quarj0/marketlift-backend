@@ -265,7 +265,11 @@ class GhanaCommerceTests(TestCase):
             provider_charge_id="1234567",
         )
         api_cls.return_value.request_refund.return_value = {"id": "RF_ghi"}
-        request_ghana_refund(order=order, reason="Buyer request")
+        with self.captureOnCommitCallbacks(execute=True) as callbacks:
+            request_ghana_refund(order=order, reason="Buyer request")
+            api_cls.return_value.request_refund.assert_not_called()
+        self.assertEqual(len(callbacks), 1)
+        api_cls.return_value.request_refund.assert_called_once()
         order.refresh_from_db()
         self.assertEqual(order.status, Order.Status.REFUND_PENDING)
         payment.refresh_from_db()
@@ -276,6 +280,80 @@ class GhanaCommerceTests(TestCase):
         }, event="refund.processed")
         order.refresh_from_db()
         self.assertEqual(order.status, Order.Status.REFUNDED)
+
+    @patch("commerce.ghana_checkout.GhanaPaystackClient")
+    def test_ambiguous_ghana_refund_keeps_committed_hold_for_manual_review(self, api_cls):
+        from django.db import transaction
+        from commerce.providers.base import CommerceProviderError
+
+        order, settlement = self.make_available()
+        payment = CommercePayment.objects.create(
+            order=order, provider="paystack", method="card",
+            status=CommercePayment.Status.APPROVED, amount_cents=12000,
+            idempotency_key="test-ghana-ambiguous-refund",
+            provider_charge_id="1234569",
+        )
+        api_cls.return_value.request_refund.side_effect = CommerceProviderError(
+            "Provider timed out after receiving request", retryable=True
+        )
+        with self.captureOnCommitCallbacks(execute=True) as callbacks:
+            with transaction.atomic():
+                request_ghana_refund(order=order, reason="Buyer request")
+                request_ghana_refund(order=order, reason="Duplicate request")
+                api_cls.return_value.request_refund.assert_not_called()
+            order.refresh_from_db()
+            settlement.refresh_from_db()
+            self.assertEqual(order.status, Order.Status.REFUND_PENDING)
+            self.assertEqual(settlement.status, Settlement.Status.BLOCKED)
+            self.assertIsNone(settlement.release_after)
+        self.assertEqual(len(callbacks), 1)
+        api_cls.return_value.request_refund.assert_called_once()
+        payment.refresh_from_db()
+        self.assertEqual(payment.provider_status, "refund_review_required")
+        order.refresh_from_db()
+        settlement.refresh_from_db()
+        self.assertEqual(order.status, Order.Status.REFUND_PENDING)
+        self.assertEqual(settlement.status, Settlement.Status.BLOCKED)
+
+    @patch("commerce.ghana_checkout.GhanaPaystackClient")
+    def test_seller_dispute_resolution_cannot_release_pending_ghana_refund(
+        self, api_cls
+    ):
+        from commerce.models import Dispute
+        from commerce.graphql.mutations import CommerceMutation
+        from marketlift.admin_test_helpers import admin_info
+        from graphql import GraphQLError
+
+        order, settlement = self.make_available()
+        settlement.status = Settlement.Status.BLOCKED
+        settlement.save(update_fields=("status", "updated_at"))
+        CommercePayment.objects.create(
+            order=order, provider="paystack", method="card",
+            status=CommercePayment.Status.APPROVED, amount_cents=12000,
+            idempotency_key="test-ghana-dispute-refund",
+            provider_charge_id="1234570",
+        )
+        dispute = Dispute.objects.create(
+            order=order, opened_by=self.buyer,
+            reason="other", description="Disputed order",
+        )
+        admin = get_user_model().objects.create_superuser(
+            email="ghana-dispute-admin@example.com",
+            password="SecureExample123!", full_name="Admin",
+        )
+        with self.captureOnCommitCallbacks(execute=True):
+            request_ghana_refund(order=order, reason="Buyer dispute")
+        with self.assertRaises(GraphQLError):
+            CommerceMutation().resolve_commerce_dispute(
+                admin_info(admin), dispute_id=str(dispute.pk),
+                resolution="seller",
+            )
+        order.refresh_from_db()
+        settlement.refresh_from_db()
+        dispute.refresh_from_db()
+        self.assertEqual(order.status, Order.Status.REFUND_PENDING)
+        self.assertEqual(settlement.status, Settlement.Status.BLOCKED)
+        self.assertEqual(dispute.status, Dispute.Status.OPEN)
 
     @override_settings(MARKETLIFT_GH_COMMERCE_ENABLED=False)
     def test_launch_gate_blocks_checkout_even_with_paystack_billing_credentials(self):
