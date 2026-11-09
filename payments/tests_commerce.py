@@ -27,6 +27,21 @@ from listings.models import Listing
 from sellers.models import SellerProfile
 
 
+def active_stripe_recipient_snapshot():
+    """A realistic Accounts v2 recipient with active transfer capability."""
+    return {
+        "configuration": {
+            "recipient": {
+                "capabilities": {
+                    "stripe_balance": {"stripe_transfers": {"status": "active"}}
+                }
+            }
+        },
+        "requirements": {"summary": {"minimum_deadline": {"status": "not_due"}}},
+    }
+
+
+
 @override_settings(
     MARKETLIFT_COMMERCE_ENABLED=True,
     STRIPE_SECRET_KEY="sk_test_stub",
@@ -212,6 +227,7 @@ class CommerceServiceTests(TestCase):
 
         provider = Mock()
         provider.code = "stripe"
+        provider.get_recipient.return_value = active_stripe_recipient_snapshot()
         provider.get_recipient_balance.return_value = {}
         provider.create_transfer.return_value = {
             "id": "tr_local_settlement",
@@ -238,6 +254,7 @@ class CommerceServiceTests(TestCase):
 
         provider = Mock()
         provider.code = "stripe"
+        provider.get_recipient.return_value = active_stripe_recipient_snapshot()
         provider.get_recipient_balance.return_value = {"available_amount": 500000}
         provider.create_transfer.side_effect = CommerceProviderError(
             "invalid transfer",
@@ -265,6 +282,7 @@ class CommerceServiceTests(TestCase):
 
         provider = Mock()
         provider.code = "stripe"
+        provider.get_recipient.return_value = active_stripe_recipient_snapshot()
         provider.get_recipient_balance.return_value = {"available_amount": 500000}
         provider.create_transfer.side_effect = CommerceProviderError(
             "provider timeout",
