@@ -58,12 +58,28 @@ jobs:
           set -a
           source "$HOME/.config/marketlift-ci/services.env"
           set +a
+          # --noinput may delete a stale Django test DB left by a canceled
+          # job. Fail closed unless this is EXACTLY our CI-only loopback DB.
+          python3 - <<'PY'
+          import os
+          from urllib.parse import urlsplit
+
+          db = urlsplit(os.environ.get("DATABASE_URL", ""))
+          if (
+              db.scheme not in {"postgres", "postgresql"}
+              or db.hostname != "127.0.0.1"
+              or db.port != 55433
+              or db.username != "marketlift_ci"
+              or db.path != "/marketlift_ci"
+          ):
+              raise SystemExit("Refusing tests outside dedicated Marketlift CI PostGIS")
+          PY
           uv sync --frozen
           uv run python manage.py check
           uv run python manage.py makemigrations --check --dry-run
           # Critical cross-market and refund-safety checks run first, so a
           # payment regression fails fast instead of consuming a full-suite run.
-          uv run python manage.py test \
+          uv run python manage.py test --noinput \
             payments.tests_ghana_marketplace.GhanaCommerceTests.test_withdrawal_is_pending_until_paystack_confirms_success \
             payments.tests_ghana_marketplace.GhanaCommerceTests.test_payout_recipient_stores_only_masked_destination \
             payments.tests_ghana_marketplace.GhanaCommerceTests.test_refund_remains_pending_until_processed_webhook \
@@ -72,7 +88,7 @@ jobs:
             payments.tests_checkout_reconciliation.CheckoutReconciliationTests.test_successful_session_updates_order_without_webhook \
             payments.tests_checkout_reconciliation.CheckoutReconciliationTests.test_paid_session_without_charge_is_reconciled_only_after_charge_exists \
             payments.tests_checkout_reconciliation.CheckoutReconciliationTests.test_stripe_payment_intent_mismatch_never_approves_checkout
-          uv run python manage.py test
+          uv run python manage.py test --noinput
 
   deploy:
     name: Queue Coolify production deployment
