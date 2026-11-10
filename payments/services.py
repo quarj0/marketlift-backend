@@ -225,7 +225,7 @@ def create_subscription_payment(**kwargs):
 
 
 @transaction.atomic
-def create_promotion_payment(
+def _prepare_promotion_payment(
     *,
     seller,
     listing,
@@ -279,12 +279,36 @@ def create_promotion_payment(
     )
     payment.full_clean()
     payment.save()
-    _send_to_provider(
-        payment=payment,
-        payer=build_payer(user=seller.user, payer=payer, method=method),
-        card=card,
-        request=request,
-    )
+    return payment
+
+
+def create_promotion_payment(**kwargs):
+    # Persist the attempt before calling Stripe, which may create a hosted
+    # checkout and then time out. Replays retain the same provider idempotency
+    # key, payment UUID and reference, so eventual webhooks can find the row.
+    payment = _prepare_promotion_payment(**kwargs)
+    if payment.provider == "stripe":
+        if payment.status == Payment.Status.PENDING and not payment.provider_order_id:
+            _send_to_provider(
+                payment=payment,
+                payer=build_payer(
+                    user=payment.user, payer=kwargs.get("payer"), method=payment.method
+                ),
+                card=kwargs.get("card"), request=kwargs.get("request"),
+            )
+        return payment
+    with transaction.atomic():
+        type(payment.seller).objects.select_for_update().get(pk=payment.seller_id)
+        Payment.objects.select_for_update().get(pk=payment.pk)
+        payment.refresh_from_db()
+        if payment.status == Payment.Status.PENDING and not payment.provider_order_id:
+            _send_to_provider(
+                payment=payment,
+                payer=build_payer(
+                    user=payment.user, payer=kwargs.get("payer"), method=payment.method
+                ),
+                card=kwargs.get("card"), request=kwargs.get("request"),
+            )
     return payment
 
 
