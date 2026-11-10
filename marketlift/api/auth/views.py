@@ -1,9 +1,11 @@
 import logging
 import uuid
+import time
 
 from django.conf import settings
 from django.contrib.auth import authenticate, login, logout
-from django.db import transaction
+from django.db import IntegrityError, transaction
+from django.core.exceptions import ValidationError
 from django.utils import timezone
 from django.utils.decorators import method_decorator
 from django.views.decorators.csrf import csrf_protect, ensure_csrf_cookie
@@ -20,7 +22,7 @@ from accounts.auth_services import (
     verify_admin_login_challenge,
     verify_email_code,
 )
-from accounts.models import User
+from accounts.models import GoogleIdentity, User
 from audit.services import record_audit_event
 from marketlift.security.rate_limit import (
     enforce_identity_rate_limit,
@@ -33,6 +35,8 @@ from .serializers import (
     AdminLoginRequestSerializer,
     AdminLoginVerifySerializer,
     LoginSerializer,
+    AccountRecoveryRequestSerializer,
+    AccountRecoveryConfirmSerializer,
     PasswordResetRequestSerializer,
     PasswordResetSerializer,
     RegisterSerializer,
@@ -219,6 +223,10 @@ class AdminLoginVerifyView(APIView):
                 {"detail": getattr(exc, "messages", [str(exc)])[0]}, status=400
             )
         login(request, user, backend="django.contrib.auth.backends.ModelBackend")
+        # A marketplace login for the same user is not an admin login.
+        # Only successful admin email-code verification grants this session
+        # access to staff GraphQL operations.
+        request.session["marketlift_admin_mfa_verified"] = True
         record_audit_event(
             actor=user,
             action="auth.admin_login",
@@ -332,15 +340,42 @@ class VerifyEmailView(APIView):
         serializer = VerifySerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         try:
-            user = User.objects.get(pk=serializer.validated_data["userId"])
-            verify_email_code(user=user, code=serializer.validated_data["code"])
+            with transaction.atomic():
+                user = User.objects.select_for_update().get(
+                    pk=serializer.validated_data["userId"]
+                )
+                pending = request.session.get("google_pending", {})
+                bind_google = pending.get("user_id") == str(user.pk)
+                if bind_google and (
+                    not 0 <= time.time() - pending.get("issued_at", 0) <= 900
+                    or not pending.get("subject")
+                    or user.is_staff
+                    or user.is_superuser
+                ):
+                    raise ValidationError("Start Google sign-in again.")
+                verify_email_code(user=user, code=serializer.validated_data["code"])
+                if bind_google:
+                    identity, _ = GoogleIdentity.objects.get_or_create(
+                        user=user, defaults={"subject": pending["subject"]}
+                    )
+                    if identity.subject != pending["subject"]:
+                        raise ValidationError(
+                            "This account is linked to a different Google account."
+                        )
         except User.DoesNotExist:
             return Response({"detail": "Invalid verification request."}, status=400)
+        except IntegrityError:
+            return Response(
+                {"detail": "Google sign-in could not be linked. Start again."},
+                status=400,
+            )
         except Exception as exc:
             return Response(
                 {"detail": getattr(exc, "messages", [str(exc)])[0]}, status=400
             )
 
+        if request.session.get("google_pending", {}).get("user_id") == str(user.pk):
+            request.session.pop("google_pending", None)
         login(request, user, backend="django.contrib.auth.backends.ModelBackend")
         return Response({"success": True, "user": serialize_session_user(user)})
 
@@ -399,3 +434,57 @@ class PasswordResetView(APIView):
                 {"detail": getattr(exc, "messages", [str(exc)])[0]}, status=400
             )
         return Response({"success": True})
+
+
+@method_decorator(csrf_protect, name="dispatch")
+class AccountRecoveryRequestView(APIView):
+    """Send a one-time code only for owner-closed accounts, without enumeration."""
+    authentication_classes = []
+    permission_classes = [AllowAny]
+
+    def post(self, request):
+        from accounts.recovery import request_account_recovery
+
+        enforce_rate_limit(request, "account-recovery-request", limit=6, window=3600)
+        serializer = AccountRecoveryRequestSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        email = serializer.validated_data["email"].strip().lower()
+        enforce_identity_rate_limit(
+            "account-recovery-email", email, limit=3, window=3600,
+        )
+        request_account_recovery(identifier=email)
+        return Response({
+            "success": True,
+            "detail": "If this closed account is eligible, a recovery code has been emailed.",
+        })
+
+
+@method_decorator(csrf_protect, name="dispatch")
+class AccountRecoveryConfirmView(APIView):
+    """Only verified email owners can restore the same inactive account."""
+    authentication_classes = []
+    permission_classes = [AllowAny]
+
+    def post(self, request):
+        from accounts.recovery import confirm_account_recovery
+
+        enforce_rate_limit(request, "account-recovery-confirm", limit=12, window=900)
+        serializer = AccountRecoveryConfirmSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        email = serializer.validated_data["email"].strip().lower()
+        enforce_identity_rate_limit(
+            "account-recovery-confirm-email", email, limit=6, window=900,
+        )
+        try:
+            confirm_account_recovery(
+                identifier=email, code=serializer.validated_data["code"],
+            )
+        except ValidationError:
+            return Response(
+                {"detail": "Invalid or expired account recovery code."},
+                status=400,
+            )
+        return Response({
+            "success": True,
+            "detail": "Account recovered. Sign in with your existing credentials.",
+        })

@@ -155,24 +155,16 @@ def _fail_pending_payment(
     cancelled: bool = False,
     message: str = "",
 ) -> None:
-    if payment.status != CommercePayment.Status.PENDING:
-        return
-    payment.status = (
-        CommercePayment.Status.CANCELLED
-        if cancelled
-        else CommercePayment.Status.FAILED
-    )
-    payment.provider_status = status
-    payment.failure_message = message[:1000]
-    payment.save(
-        update_fields=(
-            "status",
-            "provider_status",
-            "failure_message",
-            "updated_at",
+    from .checkout_reconciliation import close_unpaid_checkout
+
+    # Previously only the payment was failed; the order stayed
+    # PENDING_PAYMENT and the session link was still displayed forever.
+    if close_unpaid_checkout(
+        payment_id=payment.pk, status=status, expired=cancelled,
+    ) and message:
+        CommercePayment.objects.filter(pk=payment.pk).update(
+            failure_message=message[:1000], updated_at=timezone.now(),
         )
-    )
-    _restore_order_stock(payment)
 
 
 def _sync_connect_account(data: dict) -> None:
@@ -387,7 +379,16 @@ def stripe_webhook(request: HttpRequest):
     except (ValueError, stripe.SignatureVerificationError):
         return JsonResponse({"detail": "Invalid Stripe signature or payload."}, status=400)
 
-    process_stripe_event(event.to_dict(), raw)
+    from subscriptions.stripe_billing import process_billing_event
+    from payments.providers.base import PaymentProviderError
+    from django.core.exceptions import ValidationError
+    payload = event.to_dict()
+    try:
+        handled = process_billing_event(event_id=payload["id"], event_type=payload["type"], data=(payload.get("data") or {}).get("object") or {}, raw=raw)
+    except (PaymentProviderError, ValidationError):
+        return JsonResponse({"detail": "Billing reconciliation temporarily unavailable."}, status=503)
+    if not handled:
+        process_stripe_event(payload, raw)
     return JsonResponse({"received": True})
 
 

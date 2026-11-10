@@ -118,12 +118,13 @@ def build_payer(*, user, payer: dict | None, method: str):
 
 
 @transaction.atomic
-def create_subscription_payment(
+def _prepare_subscription_payment(
     *,
     seller,
     plan,
     billing_cycle: str,
     method: str,
+    auto_renew_consent: bool = False,
     idempotency_key: str,
     payer=None,
     card=None,
@@ -131,6 +132,7 @@ def create_subscription_payment(
 ):
     require_payments_enabled()
     from subscriptions.models import SellerSubscription
+    type(seller).objects.select_for_update().get(pk=seller.pk)
 
     if seller.is_suspended:
         raise ValidationError("Selling access is suspended.")
@@ -156,6 +158,22 @@ def create_subscription_payment(
         ):
             raise ValidationError("Idempotency key has already been used for a different purchase.")
         return existing
+    provider_name = get_payment_provider(country_code=profile.country_code).name
+    if provider_name == "stripe":
+        if not auto_renew_consent:
+            raise ValidationError("Consent to automatic renewal is required for this subscription.")
+        from subscriptions.stripe_billing import latest_stripe_subscription
+        if latest_stripe_subscription(seller):
+            raise ValidationError("Manage your existing Stripe subscription instead of creating another one.")
+        pending = Payment.objects.filter(seller=seller, provider="stripe", purpose="subscription", status=Payment.Status.PENDING).first()
+        if pending:
+            pending = refresh_payment(payment=pending, request=request)
+            if pending.status == Payment.Status.PENDING:
+                if pending.seller_plan_id == plan.id and pending.billing_cycle == billing_cycle:
+                    return pending
+                raise ValidationError("Complete or cancel the existing subscription checkout before choosing another plan.")
+            if pending.status == Payment.Status.PAID:
+                raise ValidationError("Your subscription is already active. Manage it from your plan page.")
     amount = _money(
         seller_plan_price(
             plan=plan,
@@ -163,10 +181,13 @@ def create_subscription_payment(
             billing_cycle=billing_cycle,
         )
     )
+    if amount <= 0:
+        raise ValidationError("A paid purchase must have a positive configured price.")
     payment = Payment(
         user=seller.user,
         seller=seller,
         purpose=Payment.Purpose.SUBSCRIPTION,
+        auto_renew_consented_at=timezone.now() if provider_name == "stripe" else None,
         method=method,
         amount=amount,
         country_code=profile.country_code,
@@ -179,17 +200,32 @@ def create_subscription_payment(
     )
     payment.full_clean()
     payment.save()
-    _send_to_provider(
-        payment=payment,
-        payer=build_payer(user=seller.user, payer=payer, method=method),
-        card=card,
-        request=request,
-    )
+    return payment
+
+
+def create_subscription_payment(**kwargs):
+    # Commit the local attempt before a network call. An ambiguous timeout must
+    # retry the same reference/Stripe idempotency key, never create a second one.
+    payment = _prepare_subscription_payment(**kwargs)
+    if payment.provider == "stripe":
+        if payment.status == Payment.Status.PENDING and not payment.provider_order_id:
+            _send_to_provider(payment=payment, payer=build_payer(user=payment.user, payer=kwargs.get("payer"), method=payment.method), card=None, request=kwargs.get("request"))
+        return payment
+    with transaction.atomic():
+        type(payment.seller).objects.select_for_update().get(pk=payment.seller_id)
+        Payment.objects.select_for_update().get(pk=payment.pk)
+        payment.refresh_from_db()
+        if payment.status == Payment.Status.PENDING and not payment.provider_order_id:
+            _send_to_provider(
+                payment=payment,
+                payer=build_payer(user=payment.user, payer=kwargs.get("payer"), method=payment.method),
+                card=kwargs.get("card"), request=kwargs.get("request"),
+            )
     return payment
 
 
 @transaction.atomic
-def create_promotion_payment(
+def _prepare_promotion_payment(
     *,
     seller,
     listing,
@@ -243,12 +279,36 @@ def create_promotion_payment(
     )
     payment.full_clean()
     payment.save()
-    _send_to_provider(
-        payment=payment,
-        payer=build_payer(user=seller.user, payer=payer, method=method),
-        card=card,
-        request=request,
-    )
+    return payment
+
+
+def create_promotion_payment(**kwargs):
+    # Persist the attempt before calling Stripe, which may create a hosted
+    # checkout and then time out. Replays retain the same provider idempotency
+    # key, payment UUID and reference, so eventual webhooks can find the row.
+    payment = _prepare_promotion_payment(**kwargs)
+    if payment.provider == "stripe":
+        if payment.status == Payment.Status.PENDING and not payment.provider_order_id:
+            _send_to_provider(
+                payment=payment,
+                payer=build_payer(
+                    user=payment.user, payer=kwargs.get("payer"), method=payment.method
+                ),
+                card=kwargs.get("card"), request=kwargs.get("request"),
+            )
+        return payment
+    with transaction.atomic():
+        type(payment.seller).objects.select_for_update().get(pk=payment.seller_id)
+        Payment.objects.select_for_update().get(pk=payment.pk)
+        payment.refresh_from_db()
+        if payment.status == Payment.Status.PENDING and not payment.provider_order_id:
+            _send_to_provider(
+                payment=payment,
+                payer=build_payer(
+                    user=payment.user, payer=kwargs.get("payer"), method=payment.method
+                ),
+                card=kwargs.get("card"), request=kwargs.get("request"),
+            )
     return payment
 
 
@@ -257,6 +317,12 @@ def _send_to_provider(*, payment, payer, card, request=None):
     try:
         result = provider.create_order(payment=payment, payer=payer, card=card)
     except PaymentProviderError as exc:
+        if payment.provider == "stripe":
+            # The remote operation may have succeeded before a timeout. Keep the
+            # durable attempt pending and retry its original idempotency key.
+            payment.failure_message = str(exc)
+            payment.save(update_fields=("failure_message", "updated_at"))
+            raise ValidationError(str(exc)) from exc
         payment.status = Payment.Status.FAILED
         payment.failure_message = str(exc)
         payment.failed_at = timezone.now()
@@ -279,7 +345,10 @@ def _send_to_provider(*, payment, payer, card, request=None):
 def sync_payment_from_provider(
     *, payment: Payment, result: ProviderResult, request=None
 ):
-    require_payments_enabled()
+    # A launch pause stops new sales, not reconciliation of already-paid contracts.
+    type(payment.seller).objects.select_for_update().get(pk=payment.seller_id)
+    Payment.objects.select_for_update().get(pk=payment.pk)
+    payment.refresh_from_db()
     old = payment.status
     if result.currency and result.currency.upper() != payment.currency.upper():
         raise ValidationError(
@@ -293,7 +362,7 @@ def sync_payment_from_provider(
     payment.provider_payment_id = result.payment_id or payment.provider_payment_id
     payment.provider_status = result.status
     payment.provider_status_detail = result.status_detail
-    payment.checkout_data = result.checkout_data or payment.checkout_data or {}
+    payment.checkout_data = {**(payment.checkout_data or {}), **(result.checkout_data or {})}
     new = _status_from_provider(result.status, result.status_detail)
     if (
         payment.status in {Payment.Status.PAID, Payment.Status.REFUNDED}
@@ -356,6 +425,17 @@ def _fulfil_paid_payment(*, payment: Payment, request=None):
     if payment.purpose == Payment.Purpose.SUBSCRIPTION:
         if payment.subscription_id:
             return payment
+        if payment.provider == "stripe":
+            from subscriptions.stripe_billing import sync_subscription
+            provider_id = (payment.checkout_data or {}).get("stripe_subscription_id")
+            if not provider_id:
+                raise ValidationError("Stripe has not confirmed a subscription for this payment.")
+            subscription = sync_subscription(provider_id)
+            if not subscription:
+                raise ValidationError("Stripe has not confirmed the paid subscription period.")
+            payment.subscription = subscription
+            payment.save(update_fields=("subscription", "updated_at"))
+            return payment
         subscription = activate_paid_subscription(
             seller=payment.seller,
             plan=payment.seller_plan,
@@ -392,8 +472,9 @@ def _fulfil_paid_payment(*, payment: Payment, request=None):
 
 
 def refresh_payment(*, payment, request=None):
-    require_payments_enabled()
     if not payment.provider_order_id:
+        if payment.provider == "stripe" and payment.status == Payment.Status.PENDING and getattr(settings, "MARKETLIFT_PAYMENTS_ENABLED", False):
+            _send_to_provider(payment=payment, payer=build_payer(user=payment.user, payer=None, method=payment.method), card=None, request=request)
         return payment
     provider = get_payment_provider(name=payment.provider)
     try:

@@ -1,6 +1,7 @@
-from datetime import timedelta
+from calendar import monthrange
 from django.core.exceptions import ValidationError
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
 
 from audit.services import record_audit_event
@@ -20,15 +21,32 @@ def expire_due_subscriptions(*, seller=None):
     return qs.update(status=SellerSubscription.Status.EXPIRED)
 
 
+@transaction.atomic
 def get_active_subscription(seller):
     expire_due_subscriptions(seller=seller)
-    return (
-        SellerSubscription.objects.select_related("plan", "seller", "seller__user")
+    subscription = (
+        SellerSubscription.objects.select_for_update().select_related("plan", "seller", "seller__user")
         .filter(
-            seller=seller, status=SellerSubscription.Status.ACTIVE, plan__active=True
+            Q(status=SellerSubscription.Status.ACTIVE) | Q(status=SellerSubscription.Status.PAST_DUE, current_period_end__gt=timezone.now()),
+            seller=seller
         )
         .first()
     )
+    if subscription and subscription.current_period_start and subscription.current_period_end:
+        due = subscription.promotion_credits_next_at or _period_end(
+            subscription.current_period_start, SellerSubscription.BillingCycle.MONTHLY
+        )
+        now = timezone.now()
+        reset = False
+        while due <= now and due < subscription.current_period_end:
+            reset = True
+            due = _period_end(due, SellerSubscription.BillingCycle.MONTHLY)
+        if reset:
+            subscription.promotion_credits_remaining = subscription.plan.promotion_credits
+        if reset or subscription.promotion_credits_next_at is None:
+            subscription.promotion_credits_next_at = due
+            subscription.save(update_fields=("promotion_credits_remaining", "promotion_credits_next_at", "updated_at"))
+    return subscription
 
 
 def get_effective_plan(seller):
@@ -36,6 +54,14 @@ def get_effective_plan(seller):
     if subscription:
         return subscription.plan
     return SellerPlan.objects.filter(code="free", active=True).first()
+
+
+def _period_end(start, billing_cycle):
+    if billing_cycle == SellerSubscription.BillingCycle.YEARLY:
+        year, month = start.year + 1, start.month
+    else:
+        year, month = start.year + (start.month == 12), start.month % 12 + 1
+    return start.replace(year=year, month=month, day=min(start.day, monthrange(year, month)[1]))
 
 
 @transaction.atomic
@@ -48,21 +74,34 @@ def activate_paid_subscription(
         )
     if billing_cycle not in SellerSubscription.BillingCycle.values:
         raise ValidationError("Invalid billing cycle.")
+    # Serialize purchases/cancellations for the same seller.
+    type(seller).objects.select_for_update().get(pk=seller.pk)
     now = timezone.now()
     existing = get_active_subscription(seller)
+    if existing and existing.plan_id == plan.id and existing.current_period_end:
+        existing.current_period_end = _period_end(existing.current_period_end, billing_cycle)
+        existing.billing_cycle = billing_cycle
+        existing.cancel_at_period_end = False
+        existing.save()
+        record_audit_event(
+            actor=actor, action="subscription.renewed", target=existing,
+            target_type="subscription", target_label=f"{seller} · {plan.name}",
+            metadata={"plan": plan.code, "billing_cycle": billing_cycle}, request=request,
+        )
+        return existing
     if existing:
         existing.status = SellerSubscription.Status.CANCELLED
         existing.cancelled_at = now
         existing.save(update_fields=("status", "cancelled_at", "updated_at"))
-    days = 365 if billing_cycle == SellerSubscription.BillingCycle.YEARLY else 30
     subscription = SellerSubscription.objects.create(
         seller=seller,
         plan=plan,
         billing_cycle=billing_cycle,
         status=SellerSubscription.Status.ACTIVE,
         current_period_start=now,
-        current_period_end=now + timedelta(days=days),
+        current_period_end=_period_end(now, billing_cycle),
         promotion_credits_remaining=plan.promotion_credits,
+        promotion_credits_next_at=_period_end(now, SellerSubscription.BillingCycle.MONTHLY),
     )
     record_audit_event(
         actor=actor,
@@ -85,9 +124,17 @@ def activate_paid_subscription(
 
 @transaction.atomic
 def cancel_subscription(*, seller, actor=None, at_period_end=True, request=None):
+    from .stripe_billing import latest_stripe_subscription, change_cancellation
+    if latest_stripe_subscription(seller):
+        if not at_period_end:
+            raise ValidationError("Stripe cancellation takes effect at the end of the paid period.")
+        return change_cancellation(seller=seller, cancel=True)
+    type(seller).objects.select_for_update().get(pk=seller.pk)
     subscription = get_active_subscription(seller)
     if not subscription:
         raise ValidationError("There is no paid subscription to cancel.")
+    if at_period_end and subscription.cancel_at_period_end:
+        return subscription
     now = timezone.now()
     if at_period_end:
         subscription.cancel_at_period_end = True
@@ -122,6 +169,27 @@ def cancel_subscription(*, seller, actor=None, at_period_end=True, request=None)
             else "Your account now uses the Free seller plan limits."
         ),
         href="/selling/plan",
+    )
+    return subscription
+
+
+@transaction.atomic
+def resume_subscription(*, seller, actor=None, request=None):
+    from .stripe_billing import latest_stripe_subscription, change_cancellation
+    if latest_stripe_subscription(seller):
+        return change_cancellation(seller=seller, cancel=False)
+    type(seller).objects.select_for_update().get(pk=seller.pk)
+    subscription = get_active_subscription(seller)
+    if not subscription:
+        raise ValidationError("There is no active paid subscription to keep.")
+    if not subscription.cancel_at_period_end:
+        return subscription
+    subscription.cancel_at_period_end = False
+    subscription.save(update_fields=("cancel_at_period_end", "updated_at"))
+    record_audit_event(
+        actor=actor, action="subscription.cancel_reversed", target=subscription,
+        target_type="subscription", target_label=f"{seller} · {subscription.plan.name}",
+        request=request,
     )
     return subscription
 

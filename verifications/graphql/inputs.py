@@ -4,8 +4,11 @@ import strawberry
 
 @strawberry.input
 class VerificationSubmissionInput:
-    legal_name: str
     birth_date: date
+    legal_name: str | None = None
+    first_name: str | None = None
+    last_name: str | None = None
+    consent: bool = False
     identity_number: str | None = None
     identity_type: str | None = None
     country_code: str | None = None

@@ -5,6 +5,7 @@ from asgiref.sync import async_to_sync
 from channels.layers import get_channel_layer
 from django.core.cache import cache
 from django.db import connection
+from django.db.migrations.executor import MigrationExecutor
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
@@ -64,7 +65,19 @@ def market_profile(request):
                 getattr(settings, "MARKETLIFT_IDENTITY_VERIFICATION_ENABLED", False)
                 and identity_provider_ready
             )
-        payload["commerceEnabled"] = bool(profile.country_code == "BR" and stripe_commerce_ready())
+            # Development may test Ghana's Didit session without declaring
+            # the market NIA-authority ready for a public launch.
+            if (profile.country_code == "GH" and str(getattr(settings, "MARKETLIFT_ENV", "")).lower() in {"development", "dev", "staging", "test", "testing"}):
+                from verifications.didit import configured as didit_configured
+                identity_ready = bool(
+                    settings.MARKETLIFT_IDENTITY_VERIFICATION_ENABLED
+                    and row.identity_provider == "didit"
+                    and didit_configured()
+                    and settings.DIDIT_GH_WORKFLOW_ID
+                    and settings.DIDIT_WEBHOOK_SECRET
+                )
+        from commerce.flags import commerce_ready_for_country
+        payload["commerceEnabled"] = commerce_ready_for_country(profile.country_code)
         payload["paymentsEnabled"] = payment_ready
         payload["identityVerificationEnabled"] = identity_ready
         return payload
@@ -78,10 +91,16 @@ def market_profile(request):
         ),
         public_profile(active),
     )
+    from notifications.web_push import web_push_public_key, WebPushError
+    try:
+        push_ready = bool(web_push_public_key())
+    except WebPushError:
+        push_ready = False
     config = PlatformConfiguration.load()
     return Response(
         {
             "active": active_payload,
+            "webPush": {"enabled": push_ready},
             "enabledMarkets": enabled_payloads,
             "listingMedia": {
                 "minListingImages": config.min_listing_images,
@@ -89,7 +108,7 @@ def market_profile(request):
             },
             "commerce": {
                 "enabled": bool(active_payload["commerceEnabled"]),
-                "provider": "stripe",
+                "provider": "paystack" if active.country_code == "GH" else "stripe",
             },
             "payments": {
                 "enabled": bool(active_payload["paymentsEnabled"]),
@@ -155,6 +174,13 @@ def readiness(request):
         checks["database"] = "ok"
     except Exception:
         checks["database"] = "unavailable"
+
+    try:
+        executor = MigrationExecutor(connection)
+        pending = executor.migration_plan(executor.loader.graph.leaf_nodes())
+        checks["migrations"] = "pending" if pending else "ok"
+    except Exception:
+        checks["migrations"] = "unavailable"
 
     try:
         if connection.vendor == "postgresql":

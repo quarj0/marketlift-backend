@@ -27,7 +27,27 @@ from listings.models import Listing
 from sellers.models import SellerProfile
 
 
-@override_settings(MARKETLIFT_COMMERCE_ENABLED=True, STRIPE_SECRET_KEY="sk_test_stub", STRIPE_WEBHOOK_SECRET="whsec_stub", STRIPE_CONNECT_WEBHOOK_SECRET="whsec_connect_stub")
+def active_stripe_recipient_snapshot():
+    """A realistic Accounts v2 recipient with active transfer capability."""
+    return {
+        "configuration": {
+            "recipient": {
+                "capabilities": {
+                    "stripe_balance": {"stripe_transfers": {"status": "active"}}
+                }
+            }
+        },
+        "requirements": {"summary": {"minimum_deadline": {"status": "not_due"}}},
+    }
+
+
+
+@override_settings(
+    MARKETLIFT_COMMERCE_ENABLED=True,
+    STRIPE_SECRET_KEY="sk_test_stub",
+    STRIPE_WEBHOOK_SECRET="whsec_stub",
+    STRIPE_CONNECT_WEBHOOK_SECRET="whsec_connect_stub",
+)
 class CommerceServiceTests(TestCase):
     def setUp(self):
         User = get_user_model()
@@ -45,6 +65,7 @@ class CommerceServiceTests(TestCase):
             user=self.seller_user,
             display_name="Commerce Shop",
             verified_at=timezone.now(),
+            payment_verified_at=timezone.now(),
         )
         self.category = Category.objects.create(
             slug="commerce-test",
@@ -151,6 +172,12 @@ class CommerceServiceTests(TestCase):
         state = listing_commerce_state(self.listing)
         self.assertFalse(state["checkout_enabled"])
         self.assertIn("category_classified_only", state["reasons"])
+        # Effective readiness must not overwrite the seller's saved preference.
+        self.assertTrue(state["seller_checkout_enabled"])
+        self.listing_config.checkout_enabled = False
+        self.listing_config.save(update_fields=("checkout_enabled",))
+        self.listing.refresh_from_db()
+        self.assertFalse(listing_commerce_state(self.listing)["seller_checkout_enabled"])
 
     def test_unpaid_order_cannot_be_confirmed_delivered(self):
         order = self.make_order(paid=False)
@@ -200,12 +227,15 @@ class CommerceServiceTests(TestCase):
 
         provider = Mock()
         provider.code = "stripe"
+        provider.get_recipient.return_value = active_stripe_recipient_snapshot()
         provider.get_recipient_balance.return_value = {}
         provider.create_transfer.return_value = {
             "id": "tr_local_settlement",
             "status": "succeeded",
         }
-        with patch("commerce.stripe_runtime.get_commerce_provider", return_value=provider):
+        with patch(
+            "commerce.stripe_runtime.get_commerce_provider", return_value=provider
+        ):
             payload = withdraw_available_balance(seller=self.seller)
 
         settlement.refresh_from_db()
@@ -224,13 +254,16 @@ class CommerceServiceTests(TestCase):
 
         provider = Mock()
         provider.code = "stripe"
+        provider.get_recipient.return_value = active_stripe_recipient_snapshot()
         provider.get_recipient_balance.return_value = {"available_amount": 500000}
         provider.create_transfer.side_effect = CommerceProviderError(
             "invalid transfer",
             retryable=False,
             status_code=422,
         )
-        with patch("commerce.stripe_runtime.get_commerce_provider", return_value=provider):
+        with patch(
+            "commerce.stripe_runtime.get_commerce_provider", return_value=provider
+        ):
             with self.assertRaises(CommerceProviderError):
                 withdraw_available_balance(seller=self.seller)
 
@@ -249,12 +282,15 @@ class CommerceServiceTests(TestCase):
 
         provider = Mock()
         provider.code = "stripe"
+        provider.get_recipient.return_value = active_stripe_recipient_snapshot()
         provider.get_recipient_balance.return_value = {"available_amount": 500000}
         provider.create_transfer.side_effect = CommerceProviderError(
             "provider timeout",
             retryable=True,
         )
-        with patch("commerce.stripe_runtime.get_commerce_provider", return_value=provider):
+        with patch(
+            "commerce.stripe_runtime.get_commerce_provider", return_value=provider
+        ):
             with self.assertRaises(CommerceProviderError):
                 withdraw_available_balance(seller=self.seller)
 
@@ -269,7 +305,9 @@ class CommerceServiceTests(TestCase):
             "id": "tr_retry",
             "status": "pending",
         }
-        with patch("commerce.stripe_runtime.get_commerce_provider", return_value=provider):
+        with patch(
+            "commerce.stripe_runtime.get_commerce_provider", return_value=provider
+        ):
             payload = withdraw_available_balance(seller=self.seller)
 
         settlement.refresh_from_db()
@@ -279,3 +317,34 @@ class CommerceServiceTests(TestCase):
         first_call = provider.create_transfer.call_args_list[0].kwargs
         second_call = provider.create_transfer.call_args_list[1].kwargs
         self.assertEqual(first_call["idempotency_key"], second_call["idempotency_key"])
+
+    def test_tier1_badge_does_not_enable_checkout_even_when_category_allows_it(self):
+        from commerce.services import configure_listing_commerce, listing_commerce_state
+
+        self.seller.payment_verified_at = None
+        self.seller.save(update_fields=("payment_verified_at",))
+        # The requirement applies even if the category's older verified flag is off.
+        CategoryCommercePolicy.objects.filter(category=self.category).update(
+            requires_verified_seller=False
+        )
+        self.assertIn(
+            "seller_payment_identity_required",
+            listing_commerce_state(self.listing)["reasons"],
+        )
+        with self.assertRaisesMessage(ValidationError, "Tier 2"):
+            configure_listing_commerce(
+                listing=self.listing,
+                checkout_enabled=True,
+                stock_quantity=1,
+                shipping_enabled=False,
+                local_delivery_enabled=False,
+                pickup_enabled=True,
+            )
+
+    def test_tier1_badge_does_not_allow_withdrawal(self):
+        from commerce.stripe_runtime import withdraw_available_balance
+
+        self.seller.payment_verified_at = None
+        self.seller.save(update_fields=("payment_verified_at",))
+        with self.assertRaisesMessage(ValidationError, "Tier 2"):
+            withdraw_available_balance(seller=self.seller)

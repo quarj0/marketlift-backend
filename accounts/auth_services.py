@@ -56,6 +56,8 @@ def create_email_verification(*, user, send=True):
 
 @transaction.atomic
 def verify_email_code(*, user, code):
+    if user.suspended_at or user.deactivated_at:
+        raise ValidationError("This account is unavailable. Contact support.")
     row = (
         EmailVerificationChallenge.objects.select_for_update()
         .filter(user=user, consumed_at__isnull=True)
@@ -88,7 +90,9 @@ def request_password_reset(*, identifier, request=None):
     )
     user = qs.first()
     masked_destination = _mask_identifier(identifier)
-    if not user:
+    # Keep the same enumeration-safe response for deleted/deactivated users,
+    # but never mail a reset link that could reopen a closed identity.
+    if not user or not user.is_active or user.deactivated_at or user.suspended_at:
         return {"success": True, "maskedDestination": masked_destination}
     token = default_token_generator.make_token(user)
     uid = urlsafe_base64_encode(force_bytes(user.pk))
@@ -133,6 +137,8 @@ def reset_password(*, combined_token, new_password):
         raise ValidationError("Invalid or expired password reset token.") from exc
     if not default_token_generator.check_token(user, token):
         raise ValidationError("Invalid or expired password reset token.")
+    if not user.is_active or user.deactivated_at or user.suspended_at:
+        raise ValidationError("This account is unavailable. Contact support.")
     validate_password(new_password, user)
     user.set_password(new_password)
     user.save(update_fields=("password", "updated_at"))

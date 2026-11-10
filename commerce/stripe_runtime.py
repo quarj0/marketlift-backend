@@ -80,18 +80,6 @@ def _stripe_account_metadata(result: dict, *, status: str) -> dict:
     }
 
 
-def _mark_seller_verified_from_stripe(seller, *, active: bool) -> None:
-    """Let successful Stripe KYC satisfy commerce-seller verification.
-
-    Classified-only sellers can still use Marketlift's independent verification
-    workflow. We never unset an existing verification if Stripe later requests an
-    update; instead the payment capability is restricted until Stripe is current.
-    """
-    if active and not seller.verified:
-        seller.verified_at = timezone.now()
-        seller.save(update_fields=("verified_at", "updated_at"))
-
-
 def _apply_stripe_account_snapshot(
     account: SellerPaymentAccount,
     result: dict,
@@ -114,10 +102,6 @@ def _apply_stripe_account_snapshot(
             "metadata",
             "updated_at",
         )
-    )
-    _mark_seller_verified_from_stripe(
-        account.seller,
-        active=status == SellerPaymentAccount.Status.ACTIVE,
     )
     return account
 
@@ -163,6 +147,11 @@ def activate_seller_payments(
 ) -> SellerPaymentAccount:
     """Create or resume the seller's Stripe-hosted Connect onboarding."""
     require_stripe_commerce_ready()
+    # The seller has already completed Marketlift/Didit Tier 2. Stripe may
+    # independently require its own financial-compliance checks, but we must
+    # never initiate payment onboarding without valid Marketlift verification.
+    if not seller.payment_verified:
+        raise ValidationError("Complete Marketlift Tier 2 identity verification before enabling payouts.")
     if seller.country_code != "BR":
         raise ValidationError(
             "Stripe Connect seller payouts are currently enabled for Brazil only."
@@ -227,7 +216,10 @@ def activate_seller_payments(
                 or user.email
             ),
         },
-        idempotency_key=f"stripe-connect-account:{seller.id}",
+        # Version the changed capability payload so a cached rejection of the
+        # old recipient-only request cannot conflict with the corrected request.
+        # Manual retries of this payload still reuse one stable key per seller.
+        idempotency_key=f"stripe-connect-account:recipient-only-v2:{seller.id}",
     )
     recipient_id = str(result.get("id") or "").strip()
     if not recipient_id:
@@ -347,12 +339,15 @@ def _apply_stripe_checkout_result(*, payment_id, result: dict):
 
         lowered = payment.provider_status.lower()
         if lowered in CANCELLED_PROVIDER_STATUSES | FAILED_PROVIDER_STATUSES | {"expired"}:
-            payment.status = (
-                CommercePayment.Status.CANCELLED
-                if lowered in CANCELLED_PROVIDER_STATUSES | {"expired"}
-                else CommercePayment.Status.FAILED
+            from .checkout_reconciliation import close_unpaid_checkout
+
+            close_unpaid_checkout(
+                payment_id=payment.pk,
+                status=lowered,
+                expired=lowered in CANCELLED_PROVIDER_STATUSES | {"expired"},
             )
-            payment.save()
+            payment.refresh_from_db()
+            order.refresh_from_db()
             return order, payment
 
         payment.save()
@@ -451,10 +446,23 @@ def _payout_batch_key(*, seller_id, settlements: list[Settlement]) -> str:
 
 def withdraw_available_balance(*, seller) -> dict:
     require_stripe_commerce_ready()
+    if not seller.payment_verified:
+        raise ValidationError("Complete Tier 2 identity verification before withdrawing funds.")
     release_due_settlements(seller=seller)
     provider = get_commerce_provider()
     if provider.code != "stripe":
         raise ValidationError("Stripe is not the active commerce provider.")
+
+    # Never rely on a previously active Connect snapshot when releasing funds.
+    # Stripe may have restricted transfers since the last seller dashboard
+    # refresh or webhook. Confirm live recipient capability before reserving a
+    # payout batch, while keeping Marketlift Tier 2 as the local identity gate.
+    existing = SellerPaymentAccount.objects.filter(seller=seller).first()
+    if existing and existing.provider == "stripe" and existing.provider_recipient_id:
+        current = provider.get_recipient(existing.provider_recipient_id)
+        with transaction.atomic():
+            locked = SellerPaymentAccount.objects.select_for_update().get(pk=existing.pk)
+            _apply_stripe_account_snapshot(locked, current)
 
     with transaction.atomic():
         account = SellerPaymentAccount.objects.select_for_update().get(seller=seller)

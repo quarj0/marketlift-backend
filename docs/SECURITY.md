@@ -19,7 +19,7 @@ uv run python manage.py test
 - private attachment authorization
 - webhook signature verification and payment idempotency
 - immutable audit events for sensitive operations
-- irreversible moderation/report/verification decisions enforced server-side
+- irreversible moderation/report/manual-verification decisions enforced server-side; Didit verification is updated only from authenticated provider evidence and can be revoked or expire
 - secure-cookie/HSTS/proxy settings controlled by environment variables
 - account/seller suspension enforced by backend services/public query managers
 

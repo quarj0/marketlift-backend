@@ -1,8 +1,14 @@
 from django.core.exceptions import ValidationError
+from django.core.validators import MaxValueValidator
 from django.db import models
 
 from marketlift.common.models import UUIDTimeStampedModel
 from marketlift.markets.defaults import default_pricing_label
+
+
+class PostingCatalogRelease(models.Model):
+    version = models.PositiveSmallIntegerField(primary_key=True)
+    installed_at = models.DateTimeField(auto_now_add=True)
 
 
 class Category(UUIDTimeStampedModel):
@@ -42,6 +48,10 @@ class Category(UUIDTimeStampedModel):
     condition_enabled = models.BooleanField(default=True)
     condition_required = models.BooleanField(default=True)
     condition_options = models.JSONField(default=list, blank=True)
+    minimum_images = models.PositiveSmallIntegerField(
+        null=True, blank=True, validators=[MaxValueValidator(3)]
+    )
+    search_keywords = models.JSONField(default=list, blank=True)
 
     class Meta:
         ordering = ("sort_order", "name")
@@ -78,6 +88,7 @@ class CategoryField(UUIDTimeStampedModel):
     label = models.CharField(max_length=120)
     field_type = models.CharField(max_length=16, choices=FieldType.choices)
     required = models.BooleanField(default=False)
+    active = models.BooleanField(default=True)
     filterable = models.BooleanField(default=False)
     # For SELECT fields, options are strict by default. When enabled, options
     # become suggestions and sellers may submit another non-empty scalar value.
@@ -146,7 +157,10 @@ class CategoryField(UUIDTimeStampedModel):
     def custom_values_allowed(self) -> bool:
         # Text/textarea/number inputs are inherently free-form. The flag only
         # changes SELECT semantics from strict choices to suggestions + custom.
-        return self.field_type not in {self.FieldType.SELECT, self.FieldType.MULTISELECT} or self.allow_custom_value
+        return (
+            self.field_type not in {self.FieldType.SELECT, self.FieldType.MULTISELECT}
+            or self.allow_custom_value
+        )
 
     def __str__(self) -> str:
         return f"{self.category.slug}.{self.key}"

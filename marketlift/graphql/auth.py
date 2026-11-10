@@ -38,6 +38,15 @@ def require_staff(
         raise forbidden_error(
             "Admin permission required.", code="ADMIN_PERMISSION_REQUIRED"
         )
+    request = request_from_info(info)
+    if (
+        getattr(request, "marketlift_session_surface", "marketplace") != "admin"
+        or not request.session.get("marketlift_admin_mfa_verified", False)
+    ):
+        raise forbidden_error(
+            "Sign in to the administrator console to perform this action.",
+            code="ADMIN_SESSION_REQUIRED",
+        )
     if roles is not None:
         role = effective_admin_role(user)
         allowed = set(roles) | {User.AdminRole.SUPER_ADMIN}

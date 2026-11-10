@@ -38,6 +38,7 @@ class FoundationEndpointTests(SimpleTestCase):
         self.assertEqual(payload["data"]["health"], "ok")
 
     @override_settings(MARKETLIFT_DEPENDENCY_TIMEOUT_SECONDS=0.01)
+    @patch("marketlift.api.views.MigrationExecutor")
     @patch("marketlift.api.views.get_channel_layer")
     @patch("marketlift.api.views.cache")
     @patch("marketlift.api.views.connection")
@@ -46,7 +47,9 @@ class FoundationEndpointTests(SimpleTestCase):
         connection,
         cache,
         get_channel_layer,
+        executor,
     ):
+        executor.return_value.migration_plan.return_value = []
         cursor = MagicMock()
         cursor.fetchone.side_effect = [(1,), (True,)]
         connection.cursor.return_value.__enter__.return_value = cursor
@@ -60,6 +63,51 @@ class FoundationEndpointTests(SimpleTestCase):
         self.assertEqual(response.json()["checks"]["database"], "ok")
         self.assertEqual(response.json()["checks"]["redis"], "ok")
         self.assertEqual(response.json()["checks"]["realtime"], "unavailable")
+
+    @patch("marketlift.api.views.MigrationExecutor")
+    @patch("marketlift.api.views.get_channel_layer")
+    @patch("marketlift.api.views.cache")
+    @patch("marketlift.api.views.connection")
+    def test_readiness_rejects_pending_migrations_even_when_services_work(
+        self, connection, cache, get_channel_layer, executor
+    ):
+        cursor = MagicMock()
+        cursor.fetchone.side_effect = [(1,), (True,)]
+        connection.cursor.return_value.__enter__.return_value = cursor
+        connection.vendor = "postgresql"
+        cache.get.return_value = "ok"
+        layer = MagicMock()
+        get_channel_layer.return_value = layer
+        executor.return_value.migration_plan.return_value = [("sellers.0007", False)]
+        with patch(
+            "marketlift.api.views.async_to_sync",
+            return_value=lambda *args: {"type": "readiness.ping"},
+        ):
+            response = self.client.get("/api/v1/ready/")
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(response.json()["checks"]["migrations"], "pending")
+        self.assertEqual(response.json()["checks"]["database"], "ok")
+
+    @patch("marketlift.api.views.MigrationExecutor")
+    @patch("marketlift.api.views.get_channel_layer")
+    @patch("marketlift.api.views.cache")
+    @patch("marketlift.api.views.connection")
+    def test_readiness_fails_closed_if_schema_state_cannot_be_read(
+        self, connection, cache, get_channel_layer, executor
+    ):
+        cursor = MagicMock()
+        cursor.fetchone.side_effect = [(1,), (True,)]
+        connection.cursor.return_value.__enter__.return_value = cursor
+        connection.vendor = "postgresql"
+        cache.get.return_value = "ok"
+        executor.side_effect = RuntimeError("database unavailable")
+        with patch(
+            "marketlift.api.views.async_to_sync",
+            return_value=lambda *args: {"type": "readiness.ping"},
+        ):
+            response = self.client.get("/api/v1/ready/")
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(response.json()["checks"]["migrations"], "unavailable")
 
 
 class ReadinessTimeoutTests(IsolatedAsyncioTestCase):

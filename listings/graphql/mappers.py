@@ -66,6 +66,8 @@ def listing_to_type(listing) -> ListingType:
         attributes=attrs,
         featured=PromotionProduct.Code.FEATURED in codes,
         urgent=PromotionProduct.Code.URGENT in codes,
+        top_search=PromotionProduct.Code.TOP_SEARCH in codes,
+        homepage=PromotionProduct.Code.HOMEPAGE in codes,
         favorites=int(getattr(listing, "favorite_count", 0)),
         inquiries=int(getattr(listing, "inquiry_count", 0)),
         seller_deleted_at=listing.seller_deleted_at,

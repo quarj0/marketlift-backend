@@ -337,6 +337,10 @@ CELERY_TASK_TRACK_STARTED = True
 CELERY_TASK_TIME_LIMIT = int(os.getenv("CELERY_TASK_TIME_LIMIT", "300"))
 CELERY_TIMEZONE = TIME_ZONE
 CELERY_BEAT_SCHEDULE = {
+    "drain-didit-webhooks": {
+        "task": "verifications.tasks.drain_didit_webhook_events",
+        "schedule": 10.0,
+    },
     "expire-due-seller-subscriptions": {
         "task": "subscriptions.tasks.expire_due_seller_subscriptions",
         "schedule": 3600.0,
@@ -448,6 +452,13 @@ REST_FRAMEWORK = {
     ],
 }
 
+# Deletion request review delay (default immediate); not backup or legal retention expiry.
+MARKETLIFT_ACCOUNT_DELETION_REVIEW_DAYS = int(
+    os.getenv("MARKETLIFT_ACCOUNT_DELETION_REVIEW_DAYS", "0")
+)
+
+MARKETLIFT_RECOMMENDATIONS_ENABLED = env_bool("MARKETLIFT_RECOMMENDATIONS_ENABLED", False)
+
 EMAIL_BACKEND = "anymail.backends.resend.EmailBackend"
 
 ANYMAIL = {
@@ -477,8 +488,21 @@ MARKETLIFT_IDENTITY_PROVIDER_READY = env_bool(
     "MARKETLIFT_IDENTITY_PROVIDER_READY", False
 )
 
+# Backend-only. The webhook secret is a real local HMAC key, not an outbound
+# proxy placeholder. Never expose any of these through NEXT_PUBLIC_*.
+DIDIT_API_KEY = env_text("DIDIT_API_KEY")
+DIDIT_WEBHOOK_SECRET = env_text("DIDIT_WEBHOOK_SECRET")
+DIDIT_TIER2_WORKFLOW_ID = env_text("DIDIT_TIER2_WORKFLOW_ID")
+DIDIT_GH_WORKFLOW_ID = env_text("DIDIT_GH_WORKFLOW_ID")
+# Ghana live identity capture is disabled until legal review/authorization.
+MARKETLIFT_GH_IDENTITY_LIVE_ENABLED = env_bool("MARKETLIFT_GH_IDENTITY_LIVE_ENABLED", False)
+DIDIT_ENVIRONMENT = env_text("DIDIT_ENVIRONMENT", "sandbox")
+
 # Stripe Connect is explicitly gated independently of seller subscriptions.
 MARKETLIFT_COMMERCE_ENABLED = env_bool("MARKETLIFT_COMMERCE_ENABLED", False)
+# Separate explicit launch flag; never enable Ghana seller money movement just
+# because the Paystack key already handles marketplace service billing.
+MARKETLIFT_GH_COMMERCE_ENABLED = env_bool("MARKETLIFT_GH_COMMERCE_ENABLED", False)
 # Marketplace buyer/seller commerce. Stripe Connect is the production provider.
 MARKETLIFT_COMMERCE_PROVIDER = os.getenv("MARKETLIFT_COMMERCE_PROVIDER", "stripe").strip().lower()
 STRIPE_SECRET_KEY = os.getenv("STRIPE_SECRET_KEY", "").strip()
@@ -516,6 +540,11 @@ PAYSTACK_CALLBACK_URL = os.getenv("PAYSTACK_CALLBACK_URL", "").strip()
 
 
 # Production/security controls.
+GOOGLE_OAUTH_CLIENT_ID = env_text("GOOGLE_OAUTH_CLIENT_ID")
+GOOGLE_OAUTH_CLIENT_SECRET = env_text("GOOGLE_OAUTH_CLIENT_SECRET")
+# Explicit callback prevents a request Host header selecting the OAuth redirect.
+GOOGLE_OAUTH_REDIRECT_URI = env_text("GOOGLE_OAUTH_REDIRECT_URI")
+
 MARKETLIFT_ADMIN_SESSION_ORIGINS = env_list(
     "MARKETLIFT_ADMIN_SESSION_ORIGINS", MARKETLIFT_ADMIN_FRONTEND_URL
 )
@@ -660,6 +689,22 @@ CELERY_BEAT_SCHEDULE.update(
             "task": "saved_searches.tasks.process_saved_search_alerts",
             "schedule": 900.0,
         },
+        "ghana-commerce-payment-reconciliation": {
+            "task": "payments.tasks.reconcile_pending_ghana_money",
+            "schedule": 300.0,
+        },
+        "marketplace-checkout-status-reconciliation": {
+            "task": "payments.tasks.reconcile_pending_commerce_checkouts",
+            "schedule": 180.0,
+        },
+        "personalized-recommendation-digests": {
+            "task": "notifications.tasks.generate_due_recommendation_emails",
+            "schedule": 3600.0,
+        },
+        "marketing-campaign-dispatch-recovery": {
+            "task": "notifications.tasks.recover_queued_marketing_campaigns",
+            "schedule": 60.0,
+        },
         "notification-email-delivery": {
             "task": "notifications.tasks.deliver_pending_notification_emails",
             "schedule": 60.0,
@@ -675,6 +720,18 @@ CELERY_BEAT_SCHEDULE.update(
         "cleanup-expired-sessions": {
             "task": "marketlift.tasks.cleanup_expired_sessions",
             "schedule": 86400.0,
+        },
+        "account-deletion-retention-review": {
+            "task": "accounts.tasks.review_due_account_deletions",
+            "schedule": 86400.0,
+        },
+        "account-deletion-billing-recovery": {
+            "task": "accounts.tasks.recover_deletion_subscription_cancellations",
+            "schedule": 900.0,
+        },
+        "account-closure-billing-recovery": {
+            "task": "accounts.tasks.recover_closed_account_subscription_cancellations",
+            "schedule": 900.0,
         },
     }
 )
@@ -749,3 +806,12 @@ CELERY_BEAT_SCHEDULE["worker-heartbeat"] = {
     "task": "marketlift.tasks.worker_heartbeat",
     "schedule": 60.0,
 }
+
+# DSN is optional: local development and unconfigured deployments report nothing.
+from marketlift.sentry_reporting import initialize_sentry
+
+initialize_sentry(
+    dsn=env_text("SENTRY_DSN"),
+    environment=env_text("SENTRY_ENVIRONMENT", MARKETLIFT_ENV),
+    release=env_text("SENTRY_RELEASE"),
+)

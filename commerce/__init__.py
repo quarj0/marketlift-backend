@@ -61,7 +61,8 @@ from . import stripe_runtime as _stripe_runtime  # noqa: E402
 
 # Keep shared fulfillment/refund hardening while making every seller-onboarding,
 # checkout and payout entry point resolve to Stripe Connect.
-_services.activate_seller_payments = _stripe_runtime.activate_seller_payments
+# Retain services.activate_seller_payments: it selects the correct Ghana
+# Paystack or Brazil Stripe payout adapter from the seller's country.
 _services.create_checkout_order = _stripe_runtime.create_checkout_order
 _services.withdraw_available_balance = _stripe_runtime.withdraw_available_balance
 _services.open_order_dispute = _review_fixes.open_order_dispute

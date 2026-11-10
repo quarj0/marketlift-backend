@@ -20,6 +20,7 @@ from messaging.graphql.queries import MessagingQuery
 from moderation.graphql.mutations import ModerationMutation
 from moderation.graphql.queries import ModerationQuery
 from notifications.graphql.mutations import NotificationMutation
+from notifications.graphql.marketing import MarketingQuery, MarketingMutation
 from notifications.graphql.queries import NotificationQuery
 from payments.graphql.mutations import PaymentMutation
 from payments.graphql.queries import PaymentQuery
@@ -60,6 +61,7 @@ QUERY_TYPES = (
     ModerationQuery,
     ReportQuery,
     NotificationQuery,
+    MarketingQuery,
     AuditQuery,
     MessagingQuery,
     ReviewQuery,
@@ -83,6 +85,7 @@ MUTATION_TYPES = (
     ModerationMutation,
     ReportMutation,
     NotificationMutation,
+    MarketingMutation,
     MessagingMutation,
     ReviewMutation,
     SavedSearchMutation,

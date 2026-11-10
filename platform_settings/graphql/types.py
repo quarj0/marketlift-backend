@@ -99,6 +99,38 @@ class PromotionMarketPriceType:
 
 
 @strawberry.type
+class AfricaPlanPricePresetType:
+    plan_id: str
+    monthly_price: float
+    yearly_price: float
+
+
+@strawberry.type
+class AfricaPromotionPricePresetType:
+    promotion_id: str
+    price: float
+
+
+@strawberry.type
+class AfricaMarketPricePresetType:
+    market_code: str
+    currency: str
+    plans: list[AfricaPlanPricePresetType]
+    promotions: list[AfricaPromotionPricePresetType]
+
+
+@strawberry.type
+class AfricaPricePresetApplicationType:
+    market_code: str
+    currency: str
+    created: int
+    updated: int
+    preserved: int
+    pricing_ready: bool
+    pricing_issues: list[str]
+
+
+@strawberry.type
 class ProductionReadinessItemType:
     key: str
     label: str

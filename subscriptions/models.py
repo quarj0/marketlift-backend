@@ -7,6 +7,7 @@ from marketlift.common.models import UUIDTimeStampedModel
 class SellerPlan(UUIDTimeStampedModel):
     code = models.SlugField(max_length=40, unique=True)
     name = models.CharField(max_length=80)
+    stripe_product_id = models.CharField(max_length=120, blank=True)
     monthly_price = models.DecimalField(max_digits=12, decimal_places=2, default=0)
     yearly_price = models.DecimalField(max_digits=12, decimal_places=2, default=0)
     listing_limit = models.PositiveIntegerField(default=5)
@@ -57,7 +58,10 @@ class SellerSubscription(UUIDTimeStampedModel):
     current_period_end = models.DateTimeField(null=True, blank=True)
     cancel_at_period_end = models.BooleanField(default=False)
     cancelled_at = models.DateTimeField(null=True, blank=True)
+    provider_subscription_id = models.CharField(max_length=120, null=True, blank=True, unique=True)
+    provider_status = models.CharField(max_length=40, blank=True)
     promotion_credits_remaining = models.PositiveIntegerField(default=0)
+    promotion_credits_next_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         ordering = ("-created_at",)
@@ -71,3 +75,8 @@ class SellerSubscription(UUIDTimeStampedModel):
 
     def __str__(self) -> str:
         return f"{self.seller} · {self.plan.name} ({self.status})"
+
+
+class SellerBillingAccount(UUIDTimeStampedModel):
+    seller = models.OneToOneField("sellers.SellerProfile", on_delete=models.CASCADE, related_name="billing_account")
+    stripe_customer_id = models.CharField(max_length=120, unique=True)

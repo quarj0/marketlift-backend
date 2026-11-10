@@ -28,6 +28,8 @@ class ListingType:
     attributes: JSON
     featured: bool
     urgent: bool
+    top_search: bool
+    homepage: bool
     favorites: int
     inquiries: int
     seller_deleted_at: datetime | None

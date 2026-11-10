@@ -46,7 +46,7 @@ Marketlift has one customer account type. Selling is an optional capability repr
 - listings, search/filtering/pagination, media, saved and recently viewed listings
 - saved searches and alerts
 - seller plans, listing promotions and Marketlift service payments
-- seller identity verification with manual/external-provider support; Stripe Connect KYC can satisfy commerce-seller verification
+- two-tier Brazilian seller verification through Didit: CPF/name/DOB checks for the seller badge, and liveness plus identity ownership for payment eligibility; Stripe Connect onboarding remains a separate requirement
 - hybrid marketplace commerce with category checkout policies, Stripe Connect seller onboarding, hosted card/Pix checkout, protected fulfillment, disputes/refunds and delayed seller transfers
 - moderation, reports and immutable audit events
 - notifications
@@ -71,14 +71,22 @@ The seed is idempotent and mirrors the current frontend category/plan/promotion 
 - [Authentication](docs/AUTH.md)
 - [GraphQL design](docs/GRAPHQL.md)
 - [Uploads/media](docs/UPLOADS.md)
+- [Stripe seller subscriptions and billing](docs/SELLER_SUBSCRIPTIONS.md)
 - [State transitions](docs/STATE_TRANSITIONS.md)
 - [Security](docs/SECURITY.md)
 - [Transactional email](docs/EMAIL.md)
+- [Google sign-up and login](docs/GOOGLE_AUTH.md)
+- [Unified account and seller profile](docs/UNIFIED_PROFILE.md)
 - [Operations](docs/OPERATIONS.md)
 - [Production release](docs/PRODUCTION.md)
+- [Didit Brazil verification and rollout](docs/DIDIT_VERIFICATION.md)
 
 Export the exact GraphQL SDL with:
 
 ```bash
 uv run python manage.py export_graphql_schema
 ```
+
+## Error reporting
+
+See [Sentry setup](docs/SENTRY.md) for project creation, deployment variables, source maps, and privacy defaults.

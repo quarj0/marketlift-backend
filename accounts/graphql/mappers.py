@@ -66,6 +66,7 @@ def admin_user_to_type(user):
         active=user.is_active,
         staff=user.is_staff,
         suspended=bool(user.suspended_at),
+        deactivated=bool(user.deactivated_at),
         joined_at=user.date_joined,
         location=LocationType(
             country_code=user.country_code,

@@ -79,6 +79,15 @@ class VerifySerializer(serializers.Serializer):
     code = serializers.CharField(min_length=6, max_length=6)
 
 
+class AccountRecoveryRequestSerializer(serializers.Serializer):
+    email = serializers.EmailField(max_length=254)
+
+
+class AccountRecoveryConfirmSerializer(serializers.Serializer):
+    email = serializers.EmailField(max_length=254)
+    code = serializers.RegexField(regex=r"^[0-9]{6}$", max_length=6)
+
+
 class PasswordResetRequestSerializer(serializers.Serializer):
     identifier = serializers.CharField(max_length=254)
 

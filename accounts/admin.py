@@ -1,6 +1,6 @@
 from django.contrib import admin
 from django.contrib.auth.admin import UserAdmin as DjangoUserAdmin
-from .models import AccountSettings, User
+from .models import AccountDeletionRequest, AccountSettings, User
 
 
 @admin.register(User)
@@ -63,3 +63,26 @@ class UserAdmin(DjangoUserAdmin):
 @admin.register(AccountSettings)
 class AccountSettingsAdmin(admin.ModelAdmin):
     list_display = ("user", "language", "currency", "updated_at")
+
+
+@admin.register(AccountDeletionRequest)
+class AccountDeletionRequestAdmin(admin.ModelAdmin):
+    """Read-only retention review inbox; do not equate triage with deletion."""
+    list_display = (
+        "id", "user", "status", "requested_at", "review_after", "review_started_at",
+    )
+    list_filter = ("status", "requested_at")
+    search_fields = ("user__email", "user__full_name")
+    readonly_fields = (
+        "user", "status", "requested_at", "review_after",
+        "review_started_at", "retention_reasons", "created_at", "updated_at",
+    )
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
