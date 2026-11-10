@@ -2,7 +2,7 @@ from dataclasses import replace
 from decimal import Decimal
 from django.core.exceptions import ValidationError
 from django.contrib.gis.geos import Point
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from accounts.models import User
 from categories.models import Category
 from listings.models import Listing
@@ -98,6 +98,9 @@ class GeographicSearchTests(TestCase):
         self.assertEqual(ids, [row.pk for row in self.rows])
         self.assertGreater(len(areas), 1)
 
+    # Small CI PostGIS container can be throttled when other checks run on the
+    # same VPS. This test verifies fallback semantics, not the production SLO.
+    @override_settings(MARKETLIFT_SEARCH_STATEMENT_TIMEOUT_MS=10000)
     def test_empty_locality_continues_and_reports_expansion(self):
         page, area = search_progressive(
             SearchRequest(q="samsung", state="SP", city="Missing city")
