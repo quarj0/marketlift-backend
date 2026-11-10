@@ -327,6 +327,97 @@ class GhanaCommerceTests(TestCase):
         )
 
     @patch("commerce.ghana_payouts.GhanaPaystackClient")
+    def test_reversed_transfer_uses_new_reference_and_debit_on_next_attempt(self, api_cls):
+        api = api_cls.return_value
+        api.get_recipient.return_value = {
+            "recipient_code": self.account.provider_recipient_id,
+            "currency": "GHS", "active": True,
+        }
+        api.initiate_transfer.side_effect = lambda **kw: {
+            "reference": kw["reference"], "status": "pending",
+        }
+        order, settlement = self.make_available()
+        first_ref = withdraw_ghana_balance(seller=self.seller)["transfer_id"]
+        reconcile_transfer(reference=first_ref, row={"status": "success"})
+        reconcile_transfer(reference=first_ref, row={"status": "reversed"})
+        settlement.refresh_from_db()
+        self.assertEqual(settlement.status, Settlement.Status.AVAILABLE)
+        second_ref = withdraw_ghana_balance(seller=self.seller)["transfer_id"]
+        self.assertNotEqual(first_ref, second_ref)
+        reconcile_transfer(reference=second_ref, row={"status": "success"})
+        settlement.refresh_from_db()
+        self.assertEqual(settlement.status, Settlement.Status.PAID)
+        self.assertEqual(
+            list(LedgerEntry.objects.filter(
+                order=order, kind=LedgerEntry.Kind.SELLER_PAYOUT,
+            ).order_by("created_at").values_list("amount_cents", flat=True)),
+            [-11400, 11400, -11400],
+        )
+        self.assertEqual(api.initiate_transfer.call_count, 2)
+
+    @patch("commerce.ghana_events.GhanaPaystackClient")
+    @patch("commerce.ghana_payouts.GhanaPaystackClient")
+    def test_dispute_does_not_break_in_flight_transfer_reconciliation(self, payout_cls, event_cls):
+        from commerce.ghana_events import process_ghana_paystack_event
+        from commerce.models import ProviderWebhookEvent
+
+        api = payout_cls.return_value
+        api.get_recipient.return_value = {
+            "recipient_code": self.account.provider_recipient_id,
+            "currency": "GHS", "active": True,
+        }
+        api.initiate_transfer.side_effect = lambda **kw: {
+            "reference": kw["reference"], "status": "pending",
+        }
+        order, settlement = self.make_available()
+        payment = CommercePayment.objects.create(
+            order=order, provider="paystack", method="mobile_money",
+            status=CommercePayment.Status.APPROVED,
+            amount_cents=12000, idempotency_key="disputed-ghana-transfer",
+            provider_charge_id="tx-ghana-882",
+        )
+        reference = withdraw_ghana_balance(seller=self.seller)["transfer_id"]
+        self.assertEqual(
+            process_ghana_paystack_event(
+                event="charge.dispute.create",
+                data={"reference": order.reference, "transaction": {"id": "tx-ghana-882"}},
+            ),
+            "processed",
+        )
+        order.refresh_from_db()
+        payment.refresh_from_db()
+        settlement.refresh_from_db()
+        self.assertEqual(order.status, Order.Status.DISPUTED)
+        self.assertEqual(payment.status, CommercePayment.Status.CHARGEBACK)
+        self.assertEqual(payment.provider_status, "disputed_payout_pending")
+        self.assertEqual(settlement.status, Settlement.Status.PAYOUT_REQUESTED)
+        self.assertEqual(settlement.payout_idempotency_key, reference)
+        self.assertTrue(ProviderWebhookEvent.objects.filter(
+            provider="paystack", event_type="charge.dispute.create",
+            processed_at__isnull=False,
+        ).exists())
+
+        event_cls.return_value.verify_transfer.return_value = {
+            "reference": reference, "currency": "GHS",
+            "amount": settlement.amount_cents, "status": "success",
+        }
+        self.assertEqual(
+            process_ghana_paystack_event(
+                event="transfer.success",
+                data={"reference": reference},
+            ),
+            "processed",
+        )
+        settlement.refresh_from_db()
+        order.refresh_from_db()
+        self.assertEqual(settlement.status, Settlement.Status.PAID)
+        self.assertEqual(order.status, Order.Status.DISPUTED)
+        self.assertEqual(LedgerEntry.objects.filter(
+            order=order, kind=LedgerEntry.Kind.SELLER_PAYOUT,
+            provider_reference=reference,
+        ).count(), 1)
+
+    @patch("commerce.ghana_payouts.GhanaPaystackClient")
     def test_retryable_transfer_failure_keeps_batch_reserved_and_no_duplicate(self, api_cls):
         api = api_cls.return_value
         api.get_recipient.return_value = {
