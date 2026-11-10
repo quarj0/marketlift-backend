@@ -81,24 +81,23 @@ def process_ghana_paystack_event(*, event: str, data: dict) -> str:
             if not payment:
                 return "not_marketplace"
             settlement = Settlement.objects.select_for_update().get(order_id=payment.order_id)
-            if settlement.status == Settlement.Status.PAID:
-                # Money cannot be clawed back automatically after a confirmed
-                # payout; nevertheless the order and payment MUST be flagged.
-                payment.status = CommercePayment.Status.CHARGEBACK
-                payment.provider_status = "disputed_after_payout"
-                payment.save(update_fields=("status", "provider_status", "updated_at"))
-                Order.objects.filter(pk=payment.order_id).update(
-                    status=Order.Status.DISPUTED,
-                    updated_at=timezone.now(),
-                )
-                return "manual_recovery"
+            # An in-flight transfer has already been sent to Paystack. Do
+            # not move it to BLOCKED until transfer reconciliation finishes:
+            # payout reconciliation needs the reservation and batch total.
+            # The disputed order itself is never eligible for a new payout.
+            payout_in_flight = settlement.status == Settlement.Status.PAYOUT_REQUESTED
+            payout_completed = settlement.status == Settlement.Status.PAID
             payment.status = CommercePayment.Status.CHARGEBACK
-            payment.provider_status = "disputed"
+            payment.provider_status = (
+                "disputed_after_payout" if payout_completed else
+                "disputed_payout_pending" if payout_in_flight else "disputed"
+            )
             payment.save(update_fields=("status", "provider_status", "updated_at"))
             order = Order.objects.select_for_update().get(pk=payment.order_id)
             order.status = Order.Status.DISPUTED
             order.save(update_fields=("status", "updated_at"))
-            settlement.status = Settlement.Status.BLOCKED
+            if not (payout_in_flight or payout_completed):
+                settlement.status = Settlement.Status.BLOCKED
             settlement.release_after = None
             settlement.save(update_fields=("status", "release_after", "updated_at"))
 
