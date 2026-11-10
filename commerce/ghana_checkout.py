@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+from datetime import timedelta
 
 from django.conf import settings
 from django.core.exceptions import ValidationError
@@ -19,6 +20,60 @@ from .services import (
 )
 
 logger = logging.getLogger(__name__)
+
+
+# A Paystack initialize request times out at 18 seconds. Give an in-flight
+# request time to finish before a second worker checks the same reference.
+GHANA_INITIALIZATION_LEASE = timedelta(seconds=45)
+
+
+def _mark_ghana_initialization_uncertain(payment_id) -> None:
+    with transaction.atomic():
+        CommercePayment.objects.filter(
+            pk=payment_id,
+            status=CommercePayment.Status.PENDING,
+            provider_status="initializing",
+            provider_order_id="",
+        ).update(provider_status="initialization_uncertain", updated_at=timezone.now())
+
+
+def _verified_ghana_replay(*, client, order: Order, payment: CommercePayment):
+    """Check an ambiguous provider attempt before reusing its reference.
+
+    Never issue a second initialize request if Paystack knows the reference.
+    The verify API does not promise to return a hosted checkout URL.
+    """
+    try:
+        remote = client.verify_checkout(order.reference)
+    except CommerceProviderError as exc:
+        # A definite 404 means this integration has no such transaction.
+        # A transport failure, 429 or 5xx is still ambiguous and must not
+        # trigger a new initialization attempt.
+        if exc.status_code == 404 and not exc.retryable:
+            return "not_found"
+        raise
+
+    if (
+        str(remote.get("reference") or "") != order.reference
+        or str(remote.get("currency") or "").upper() != "GHS"
+        or int(remote.get("amount") or 0) != payment.amount_cents
+        or str((remote.get("customer") or {}).get("email") or "").casefold()
+        != order.buyer.email.casefold()
+    ):
+        raise CommerceProviderError(
+            "The prior Paystack transaction could not be verified.", retryable=False
+        )
+
+    status = str(remote.get("status") or "").lower()
+    if status in {"success", "failed", "abandoned", "reversed"}:
+        # Reconciliation verifies the payment again before changing the order
+        # or stock, and never approves a payment from the browser redirect.
+        reconcile_ghana_charge(order.reference)
+        return "reconciled"
+
+    # A hosted checkout was created but its URL was lost in a timeout. A new
+    # reference could double-reserve inventory; await provider resolution.
+    return "provider_pending"
 
 
 def create_ghana_checkout(
@@ -44,7 +99,11 @@ def create_ghana_checkout(
         )
         if previous.provider != "paystack":
             raise ValidationError("Checkout key belongs to another payment provider.")
-        return previous.order, previous
+        if (
+            previous.status != CommercePayment.Status.PENDING
+            or (previous.provider_order_id and (previous.checkout_data or {}).get("checkout_url"))
+        ):
+            return previous.order, previous
 
     order, payment = _create_or_get_local_checkout(
         buyer=buyer, listing_id=listing_id, quantity=quantity,
@@ -53,25 +112,84 @@ def create_ghana_checkout(
     )
     if order.currency != "GHS" or payment.provider != "paystack":
         raise ValidationError("Checkout market and payment provider do not match.")
-    if payment.provider_order_id or payment.status != CommercePayment.Status.PENDING:
+    if (
+        payment.status != CommercePayment.Status.PENDING
+        or (payment.provider_order_id and (payment.checkout_data or {}).get("checkout_url"))
+    ):
         return order, payment
+
+    # Claim the pending checkout before any network call. This protects the
+    # same idempotency key from concurrent HTTP requests without holding a DB
+    # transaction open during the external Paystack request.
+    with transaction.atomic():
+        locked = (
+            CommercePayment.objects.select_for_update()
+            .select_related("order")
+            .get(pk=payment.pk)
+        )
+        if (
+            locked.status != CommercePayment.Status.PENDING
+            or (locked.provider_order_id and (locked.checkout_data or {}).get("checkout_url"))
+        ):
+            return locked.order, locked
+        last_attempt = locked.updated_at
+        now = timezone.now()
+        elapsed = now - last_attempt
+        if locked.provider_status == "initializing" and elapsed < GHANA_INITIALIZATION_LEASE:
+            raise CommerceProviderError(
+                "Checkout initialization is still in progress. Retry shortly.", retryable=True
+            )
+        must_reconcile = bool(
+            previous or locked.provider_status in {"initializing", "initialization_uncertain"}
+            or locked.provider_order_id
+        )
+        locked.provider_status = "initializing"
+        locked.save(update_fields=("provider_status", "updated_at"))
+        order = locked.order
+        payment = locked
+
+    client = GhanaPaystackClient()
+    if must_reconcile:
+        try:
+            outcome = _verified_ghana_replay(client=client, order=order, payment=payment)
+        except CommerceProviderError:
+            _mark_ghana_initialization_uncertain(payment.pk)
+            raise
+        if outcome == "reconciled":
+            return order, CommercePayment.objects.get(pk=payment.pk)
+        if outcome == "provider_pending" or elapsed < GHANA_INITIALIZATION_LEASE:
+            _mark_ghana_initialization_uncertain(payment.pk)
+            raise CommerceProviderError(
+                "Existing Paystack checkout needs verification before a retry.",
+                retryable=True,
+            )
 
     frontend = settings.MARKETLIFT_FRONTEND_URL.rstrip("/")
     try:
-        started = GhanaPaystackClient().initialize_checkout(
+        started = client.initialize_checkout(
             reference=order.reference, email=buyer.email, amount_cents=order.total_cents,
             channel=payment_method, order_id=str(order.pk),
             callback_url=f"{frontend}/account/orders?payment=return",
         )
     except CommerceProviderError as exc:
-        if exc.retryable:
-            raise  # Keep reserved stock and same reference for safe replay.
+        if exc.retryable or must_reconcile:
+            # A duplicate-reference rejection after an ambiguous request is
+            # not proof of a failed payment. Reconcile rather than cancel stock.
+            _mark_ghana_initialization_uncertain(payment.pk)
+            if not exc.retryable:
+                raise CommerceProviderError(
+                    "The prior Paystack checkout requires verification.", retryable=True
+                ) from exc
+            raise
         return _finalize_definitive_provider_error(payment_id=payment.pk, exc=exc)
+
     url = str(started.get("authorization_url") or "")
-    if not url.startswith("https://checkout.paystack.com/"):
+    if (
+        not url.startswith("https://checkout.paystack.com/")
+        or str(started.get("reference") or "") != order.reference
+    ):
+        _mark_ghana_initialization_uncertain(payment.pk)
         raise CommerceProviderError("Paystack checkout authorization was not confirmed.")
-    if str(started.get("reference") or "") != order.reference:
-        raise CommerceProviderError("Paystack checkout reference mismatch.")
 
     with transaction.atomic():
         locked = CommercePayment.objects.select_for_update().get(pk=payment.pk)
