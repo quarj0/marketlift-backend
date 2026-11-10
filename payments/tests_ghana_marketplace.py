@@ -5,6 +5,7 @@ All Paystack calls are mocked: no money is collected or sent by these tests.
 import hashlib
 import hmac
 import json
+from datetime import timedelta
 from decimal import Decimal
 from unittest.mock import patch
 
@@ -110,6 +111,98 @@ class GhanaCommerceTests(TestCase):
         self.assertEqual(order.pk, same_order.pk)
         self.assertEqual(payment.pk, same_payment.pk)
         api.initialize_checkout.assert_called_once()
+
+    @patch("commerce.ghana_checkout.GhanaPaystackClient")
+    def test_retryable_initialize_resumes_original_reference_without_reserving_stock_twice(self, api_cls):
+        api = api_cls.return_value
+        api.initialize_checkout.side_effect = [
+            CommerceProviderError("temporary timeout", retryable=True),
+            {"reference": "", "authorization_url": "https://checkout.paystack.com/retry"},
+        ]
+        with self.assertRaises(CommerceProviderError):
+            self.checkout(key="retryable-gh-init")
+        payment = CommercePayment.objects.get(idempotency_key__endswith="retryable-gh-init")
+        order = payment.order
+        self.assertEqual(payment.provider_status, "initialization_uncertain")
+        self.assertEqual(ListingCommerceSettings.objects.get(listing=self.listing).stock_quantity, 2)
+
+        # Paystack has no transaction for that reference after the uncertainty
+        # window; safely resume the *same* order and idempotency key.
+        CommercePayment.objects.filter(pk=payment.pk).update(
+            updated_at=timezone.now() - timedelta(minutes=2)
+        )
+        api.verify_checkout.side_effect = CommerceProviderError(
+            "reference not found", status_code=404, retryable=False
+        )
+        api.initialize_checkout.side_effect = lambda **kw: {
+            "reference": kw["reference"],
+            "authorization_url": "https://checkout.paystack.com/retry",
+        }
+        same_order, same_payment = self.checkout(key="retryable-gh-init")
+        self.assertEqual(same_order.pk, order.pk)
+        self.assertEqual(same_payment.pk, payment.pk)
+        self.assertEqual(same_payment.checkout_data["checkout_url"], "https://checkout.paystack.com/retry")
+        self.assertEqual(ListingCommerceSettings.objects.get(listing=self.listing).stock_quantity, 2)
+        self.assertEqual(api.initialize_checkout.call_count, 2)
+        self.assertEqual(
+            api.initialize_checkout.call_args.kwargs["reference"], order.reference
+        )
+
+    @patch("commerce.ghana_checkout.GhanaPaystackClient")
+    def test_ambiguous_paystack_session_is_verified_not_reinitialized(self, api_cls):
+        api = api_cls.return_value
+        api.initialize_checkout.side_effect = CommerceProviderError("timeout", retryable=True)
+        with self.assertRaises(CommerceProviderError):
+            self.checkout(key="ambiguous-gh-init")
+        payment = CommercePayment.objects.get(idempotency_key__endswith="ambiguous-gh-init")
+        CommercePayment.objects.filter(pk=payment.pk).update(
+            updated_at=timezone.now() - timedelta(minutes=2)
+        )
+        api.verify_checkout.return_value = {
+            "reference": payment.order.reference, "currency": "GHS",
+            "amount": payment.amount_cents, "status": "pending",
+            "customer": {"email": self.buyer.email},
+        }
+        with self.assertRaises(CommerceProviderError) as raised:
+            self.checkout(key="ambiguous-gh-init")
+        self.assertTrue(raised.exception.retryable)
+        self.assertEqual(api.initialize_checkout.call_count, 1)
+        self.assertEqual(ListingCommerceSettings.objects.get(listing=self.listing).stock_quantity, 2)
+        payment.refresh_from_db()
+        self.assertEqual(payment.provider_status, "initialization_uncertain")
+
+    @patch("commerce.ghana_checkout.GhanaPaystackClient")
+    def test_replay_reconciles_completed_paystack_payment_without_new_initialize(self, api_cls):
+        api = api_cls.return_value
+        api.initialize_checkout.side_effect = CommerceProviderError("timeout", retryable=True)
+        with self.assertRaises(CommerceProviderError):
+            self.checkout(key="completed-gh-init")
+        payment = CommercePayment.objects.get(idempotency_key__endswith="completed-gh-init")
+        api.verify_checkout.return_value = {
+            "reference": payment.order.reference, "currency": "GHS",
+            "amount": payment.amount_cents, "status": "success",
+            "customer": {"email": self.buyer.email}, "id": 88221,
+        }
+        same_order, same_payment = self.checkout(key="completed-gh-init")
+        self.assertEqual(same_order.pk, payment.order_id)
+        self.assertEqual(same_payment.status, CommercePayment.Status.APPROVED)
+        self.assertEqual(api.initialize_checkout.call_count, 1)
+        self.assertEqual(ListingCommerceSettings.objects.get(listing=self.listing).stock_quantity, 2)
+
+    @patch("commerce.ghana_checkout.GhanaPaystackClient")
+    def test_replay_does_not_reinitialize_while_checkout_is_in_flight(self, api_cls):
+        api = api_cls.return_value
+        api.initialize_checkout.side_effect = CommerceProviderError("timeout", retryable=True)
+        with self.assertRaises(CommerceProviderError):
+            self.checkout(key="inflight-gh-init")
+        payment = CommercePayment.objects.get(idempotency_key__endswith="inflight-gh-init")
+        payment.provider_status = "initializing"
+        payment.save(update_fields=("provider_status", "updated_at"))
+        with self.assertRaises(CommerceProviderError) as raised:
+            self.checkout(key="inflight-gh-init")
+        self.assertTrue(raised.exception.retryable)
+        api.verify_checkout.assert_not_called()
+        self.assertEqual(api.initialize_checkout.call_count, 1)
 
     @patch("commerce.ghana_checkout.GhanaPaystackClient")
     def test_verified_amount_currency_buyer_are_required_before_approval(self, api_cls):
