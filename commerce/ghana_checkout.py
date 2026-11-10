@@ -156,7 +156,7 @@ def create_ghana_checkout(
             _mark_ghana_initialization_uncertain(payment.pk)
             raise
         if outcome == "reconciled":
-            return order, CommercePayment.objects.get(pk=payment.pk)
+            return Order.objects.get(pk=order.pk), CommercePayment.objects.get(pk=payment.pk)
         if outcome == "provider_pending" or elapsed < GHANA_INITIALIZATION_LEASE:
             _mark_ghana_initialization_uncertain(payment.pk)
             raise CommerceProviderError(
