@@ -156,6 +156,41 @@ class PaymentTests(TestCase):
             )
         self.assertEqual(Payment.objects.filter(idempotency_key=key).count(), 1)
 
+    def test_stripe_promotion_timeout_preserves_attempt_for_same_key_retry(self):
+        # A Stripe Checkout Session may be created despite a network timeout.
+        # The locally committed payment must survive so webhooks and retries
+        # continue using the original UUID and Stripe idempotency reference.
+        key = str(uuid.uuid4())
+        stripe = Mock(name="stripe")
+        stripe.name = "stripe"
+        with (
+            patch("payments.services.get_payment_provider", return_value=stripe),
+            patch(
+                "payments.services._send_to_provider",
+                side_effect=ValidationError("Stripe temporarily unavailable"),
+            ) as send,
+        ):
+            with self.assertRaises(ValidationError):
+                create_promotion_payment(
+                    seller=self.seller, listing=self.listing, product=self.product,
+                    method="card", idempotency_key=key,
+                )
+            first = Payment.objects.get(idempotency_key=key)
+            self.assertEqual(first.status, Payment.Status.PENDING)
+            self.assertEqual(first.provider, "stripe")
+            first_reference = first.reference
+            first_id = first.pk
+            with self.assertRaises(ValidationError):
+                create_promotion_payment(
+                    seller=self.seller, listing=self.listing, product=self.product,
+                    method="card", idempotency_key=key,
+                )
+            second = Payment.objects.get(idempotency_key=key)
+            self.assertEqual(second.pk, first_id)
+            self.assertEqual(second.reference, first_reference)
+            self.assertEqual(Payment.objects.filter(idempotency_key=key).count(), 1)
+            self.assertEqual(send.call_count, 2)
+
     def test_promotion_payment_fulfils_once(self):
         p = create_promotion_payment(
             seller=self.seller,
