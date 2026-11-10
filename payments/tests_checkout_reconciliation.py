@@ -75,6 +75,25 @@ class CheckoutReconciliationTests(TestCase):
             },
         )
 
+    def test_failed_reconciliation_rotates_pending_checkout_for_batch_fairness(self):
+        from datetime import timedelta
+        from django.utils import timezone
+
+        old = timezone.now() - timedelta(minutes=15)
+        CommercePayment.objects.filter(pk=self.payment.pk).update(
+            created_at=old, updated_at=old,
+        )
+        with patch(
+            "commerce.checkout_reconciliation.reconcile_pending_checkout",
+            side_effect=CommerceProviderError("provider unavailable", retryable=True),
+        ):
+            counts = reconcile_stale_checkouts(limit=1)
+        self.payment.refresh_from_db()
+        self.assertEqual(counts["uncertain"], 1)
+        self.assertEqual(self.payment.status, CommercePayment.Status.PENDING)
+        self.assertGreater(self.payment.updated_at, old)
+        self.assertEqual(self.order.status, Order.Status.PENDING_PAYMENT)
+
     def session(self, *, status="open", payment_status="unpaid"):
         return {
             "id": self.payment.provider_order_id,
