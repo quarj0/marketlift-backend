@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+import uuid
 import re
 from django.core.exceptions import ValidationError
 from django.db import transaction
@@ -91,8 +92,12 @@ def refresh_ghana_seller(*, seller):
 
 
 def _batch_reference(*, seller_id, settlements) -> str:
+    # A new payout attempt gets a fresh provider reference, even if it
+    # contains the same settlements after a confirmed transfer reversal.
+    # Ambiguous retries reuse the previously persisted reference instead.
     ids = ":".join(sorted(str(row.pk) for row in settlements))
-    digest = hashlib.sha256(f"gh:{seller_id}:{ids}".encode()).hexdigest()[:36]
+    attempt_id = uuid.uuid4().hex
+    digest = hashlib.sha256(f"gh:{seller_id}:{ids}:{attempt_id}".encode()).hexdigest()[:36]
     return f"ml-gh-{digest}"
 
 
