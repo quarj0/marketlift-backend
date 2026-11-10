@@ -3,6 +3,7 @@ from django.utils import timezone
 
 from marketlift.graphql.auth import require_staff
 from platform_settings.readiness import deployment_readiness_items, readiness_summary
+from platform_settings.africa_price_service import price_preset_for_market
 from platform_settings.models import (
     Market,
     PlatformConfiguration,
@@ -18,6 +19,9 @@ from .mappers import (
 )
 from .types import (
     MarketType,
+    AfricaMarketPricePresetType,
+    AfricaPlanPricePresetType,
+    AfricaPromotionPricePresetType,
     PlatformConfigurationType,
     PromotionMarketPriceType,
     SellerPlanMarketPriceType,
@@ -65,6 +69,35 @@ class PlatformSettingsQuery:
     def admin_markets(self, info: strawberry.Info) -> list[MarketType]:
         require_staff(info, roles={"admin", "finance"})
         return [market_to_type(row) for row in Market.objects.all()]
+
+    @strawberry.field
+    def admin_africa_market_price_preset(
+        self, info: strawberry.Info, market_code: str
+    ) -> AfricaMarketPricePresetType:
+        require_staff(info, roles={"admin", "finance"})
+        from django.core.exceptions import ValidationError
+        from marketlift.graphql.errors import validation_error
+        try:
+            preset = price_preset_for_market(market_code)
+        except ValidationError as exc:
+            raise validation_error(exc, code="MARKET_PRICE_PRESET_UNAVAILABLE") from exc
+        return AfricaMarketPricePresetType(
+            market_code=preset["code"],
+            currency=preset["currency"],
+            plans=[
+                AfricaPlanPricePresetType(
+                    plan_id=code, monthly_price=float(amounts[0]),
+                    yearly_price=float(amounts[1]),
+                )
+                for code, amounts in preset["plans"].items()
+            ],
+            promotions=[
+                AfricaPromotionPricePresetType(
+                    promotion_id=code, price=float(amount),
+                )
+                for code, amount in preset["promotions"].items()
+            ],
+        )
 
     @strawberry.field
     def admin_seller_plan_market_prices(

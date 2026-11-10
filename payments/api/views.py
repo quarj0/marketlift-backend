@@ -4,7 +4,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from payments.providers.factory import payment_provider_enabled
-from payments.tasks import sync_mercado_pago_order, sync_paystack_transaction
+from payments.tasks import sync_mercado_pago_order, sync_paystack_transaction, reconcile_ghana_paystack_event
 from payments.webhooks import valid_mercado_pago_signature, valid_paystack_signature
 
 
@@ -47,11 +47,9 @@ class PaystackWebhookView(APIView):
     permission_classes = [AllowAny]
 
     def post(self, request):
-        if not getattr(settings, "MARKETLIFT_PAYMENTS_ENABLED", False):
-            return Response({"detail": "Payments are not available yet."}, status=503)
-        if not payment_provider_enabled("paystack"):
-            return Response({"detail": "Paystack is not enabled."}, status=404)
-
+        # Signed callbacks for already-accepted payments, refunds and payouts
+        # must remain receivable even when new checkout is paused. Never
+        # unconditionally reject reconciliation during a financial incident.
         secret = getattr(settings, "PAYSTACK_SECRET_KEY", "")
         if not valid_paystack_signature(
             body=request.body,
@@ -67,9 +65,14 @@ class PaystackWebhookView(APIView):
 
         # Marketlift service value is fulfilled only after our worker re-verifies
         # the transaction directly with Paystack. Unknown events can be acknowledged.
-        if event == "charge.success" and reference:
-            try:
+        try:
+            if event == "charge.success" and reference:
                 sync_paystack_transaction.delay(reference)
-            except Exception:
-                return Response({"detail": "Webhook queue unavailable."}, status=503)
+            elif event in {
+                "transfer.success", "transfer.failed", "transfer.reversed",
+                "refund.processed", "refund.failed", "charge.dispute.create",
+            }:
+                reconcile_ghana_paystack_event.delay(event, data)
+        except Exception:
+            return Response({"detail": "Webhook queue unavailable."}, status=503)
         return Response({"ok": True})

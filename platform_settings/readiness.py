@@ -58,6 +58,12 @@ def payment_provider_readiness(market: Market) -> tuple[bool, str]:
         return False, "Payment provider is disabled."
     if provider == "mock":
         return False, "Mock payments are test-only and cannot be used for production."
+    if provider == "stripe":
+        if not getattr(settings, "STRIPE_SECRET_KEY", "") or not getattr(settings, "STRIPE_WEBHOOK_SECRET", ""):
+            return False, "Stripe billing requires its secret key and payment webhook secret."
+        if set(market.payment_methods or []) != {"card"}:
+            return False, "Automatic Stripe plan renewal requires card as the enabled billing method."
+        return True, "Stripe subscription checkout and payment webhook are configured."
     if provider == "paystack":
         if not getattr(settings, "PAYSTACK_SECRET_KEY", ""):
             return False, "Paystack secret key is not configured."
@@ -91,11 +97,27 @@ def identity_provider_readiness(market: Market) -> tuple[bool, str]:
     if provider == "didit":
         from verifications.didit import configured
 
-        if market.code != "BR":
+        if market.code == "GH":
+            if (
+                not configured()
+                or not getattr(settings, "DIDIT_GH_WORKFLOW_ID", "")
+                or not getattr(settings, "DIDIT_WEBHOOK_SECRET", "")
+            ):
+                return (
+                    False,
+                    "Configure Didit API access, the Ghana hosted workflow, webhook signing secret and live mode.",
+                )
+            if not getattr(settings, "MARKETLIFT_GH_IDENTITY_LIVE_ENABLED", False):
+                return (
+                    False,
+                    "Didit Ghana sessions are configured, but NIA-authoritative biometric verification and the production compliance review have not been approved.",
+                )
             return (
-                False,
-                "Didit two-tier verification is currently configured for Brazil only.",
+                True,
+                "Didit Ghana workflow is configured and the production compliance gate is enabled; validate live results before launch.",
             )
+        if market.code != "BR":
+            return False, "Didit two-tier verification is not configured for this market."
         if not configured(payment=True):
             return (
                 False,

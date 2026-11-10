@@ -6,7 +6,7 @@ from django.contrib.gis.db.models.functions import Distance
 from django.contrib.gis.geos import Point
 from django.contrib.gis.measure import D
 from django.core.exceptions import ValidationError
-from django.db.models import Q
+from django.db.models import Exists, OuterRef, Q
 from django.utils import timezone
 from listings.models import Listing, RecentlyViewedListing
 from listings.search import apply_listing_filters, apply_listing_sort
@@ -14,7 +14,7 @@ from marketlift.graphql.auth import require_seller, require_staff, require_user
 from marketlift.graphql.errors import validation_error
 from marketlift.search import SearchRequest, search_listings
 from marketlift.location.validators import validate_coordinates, validate_radius_km
-from promotions.models import PromotionProduct
+from promotions.models import ListingPromotion, PromotionProduct
 from .inputs import ListingFilterInput
 from .mappers import listing_queryset, listing_to_type
 from .types import ListingConnectionType, ListingPageInfoType, ListingType
@@ -137,15 +137,19 @@ class ListingQuery:
         base = listing_queryset(Listing.objects.public())
         if country_code:
             base = base.filter(country_code__iexact=country_code.strip().upper())
+        homepage = ListingPromotion.objects.filter(
+            listing_id=OuterRef("pk"), product__code=PromotionProduct.Code.HOMEPAGE,
+            cancelled_at__isnull=True, starts_at__lte=now, ends_at__gt=now,
+        )
         qs = (
-            base.filter(
-                promotions__product__code=PromotionProduct.Code.FEATURED,
+            base.annotate(homepage_priority=Exists(homepage)).filter(
+                promotions__product__code__in=[PromotionProduct.Code.FEATURED, PromotionProduct.Code.HOMEPAGE],
                 promotions__cancelled_at__isnull=True,
                 promotions__starts_at__lte=now,
                 promotions__ends_at__gt=now,
             )
             .distinct()
-            .order_by("-promotions__starts_at", "-created_at")
+            .order_by("-homepage_priority", "-created_at", "-id")
         )
         return [listing_to_type(x) for x in qs[: max(1, min(limit, 50))]]
 
@@ -207,6 +211,19 @@ class ListingQuery:
             for x in listing_queryset(
                 seller.listings.filter(seller_deleted_at__isnull=True)
             )
+        ]
+
+    @strawberry.field
+    def my_saved_listing_ids(self, info: strawberry.Info) -> list[strawberry.ID]:
+        """Lightweight favorite state for listing grids: IDs only, one SQL query."""
+        user = require_user(info)
+        from listings.models import SavedListing
+
+        public_listing_ids = Listing.objects.public().values("pk")
+        return [
+            str(pk) for pk in SavedListing.objects.filter(
+                user=user, listing_id__in=public_listing_ids,
+            ).exclude(listing__seller__user=user).values_list("listing_id", flat=True)
         ]
 
     @strawberry.field

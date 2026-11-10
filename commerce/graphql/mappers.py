@@ -17,8 +17,10 @@ from .types import (
 
 def listing_commerce_to_type(state: dict) -> ListingCommerceType:
     return ListingCommerceType(
+        currency=state.get("currency", "BRL"),
         mode=state["mode"],
         checkout_enabled=state["checkout_enabled"],
+        seller_checkout_enabled=state.get("seller_checkout_enabled", False),
         inspection_allowed=state["inspection_allowed"],
         stock_quantity=state["stock_quantity"],
         fulfillment_methods=state["fulfillment_methods"],
@@ -44,6 +46,35 @@ def category_policy_to_type(category, policy) -> CategoryCommercePolicyType:
     )
 
 
+def seller_payment_setup_state(account) -> str:
+    """Expose an actionable, provider-grounded onboarding result.
+
+    Never infer approval from a redirect, nor call a Stripe restriction a
+    rejection unless the provider has explicitly rejected the account. Only
+    the live, sanitized capability/requirements summary leaves the backend.
+    """
+    if account.status == "rejected":
+        return "rejected"
+    if account.status == "active" and account.payouts_enabled:
+        return "approved"
+    if account.status == "not_started" or not account.provider_recipient_id:
+        return "not_started"
+    metadata = account.metadata if isinstance(account.metadata, dict) else {}
+    due = str(metadata.get("requirements_status") or "").strip().lower()
+    transfers = str(metadata.get("stripe_transfers_status") or "").strip().lower()
+    if due in {"currently_due", "past_due"}:
+        return "action_required"
+    if account.status == "restricted" or transfers in {"restricted", "unsupported"}:
+        return "restricted"
+    if account.status == "pending":
+        # An outstanding capability with nothing currently due is awaiting
+        # provider processing. Unknown requirement information stays pending.
+        if due in {"none", "eventually_due"} and transfers in {"pending", "inactive"}:
+            return "under_review"
+        return "pending"
+    return "pending"
+
+
 def payment_account_to_type(account) -> SellerPaymentAccountType:
     return SellerPaymentAccountType(
         provider=account.provider,
@@ -53,6 +84,7 @@ def payment_account_to_type(account) -> SellerPaymentAccountType:
         payout_destination_masked=account.payout_destination_masked or None,
         payouts_enabled=account.payouts_enabled,
         kyc_url=account.kyc_url or None,
+        setup_state=seller_payment_setup_state(account),
     )
 
 

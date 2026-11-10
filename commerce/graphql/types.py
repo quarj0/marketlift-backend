@@ -6,8 +6,10 @@ from strawberry.scalars import JSON
 
 @strawberry.type
 class ListingCommerceType:
+    currency: str
     mode: str
     checkout_enabled: bool
+    seller_checkout_enabled: bool
     inspection_allowed: bool
     stock_quantity: int
     fulfillment_methods: list[str]
@@ -43,6 +45,12 @@ class CategoryCommercePolicyType:
 
 
 @strawberry.type
+class GhanaPayoutInstitutionType:
+    code: str
+    name: str
+
+
+@strawberry.type
 class SellerPaymentAccountType:
     provider: str
     recipient_id: str | None
@@ -51,6 +59,15 @@ class SellerPaymentAccountType:
     payout_destination_masked: str | None
     payouts_enabled: bool
     kyc_url: str | None
+    setup_state: str
+
+
+@strawberry.type
+class SellerPayoutSetupOptionsType:
+    provider: str
+    payout_methods: list[str]
+    onboarding_type: str
+    requires_provider_verification: bool
 
 
 @strawberry.type

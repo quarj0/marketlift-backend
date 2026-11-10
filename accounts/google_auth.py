@@ -200,8 +200,9 @@ def exchange_code(*, code, flow):
 
 
 def _ensure_customer(user):
-    if user.is_staff or user.is_superuser:
-        raise GoogleAuthError("admin_login_required")
+    # Staff and superusers are also regular marketplace users. Marketplace
+    # sign-in never grants administrator permissions; the dedicated admin
+    # console's MFA session remains required for staff GraphQL actions.
     if not user.is_active or user.suspended_at or user.deactivated_at:
         raise GoogleAuthError("account_unavailable")
 

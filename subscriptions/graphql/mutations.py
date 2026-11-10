@@ -4,8 +4,10 @@ from django.core.exceptions import ValidationError
 from marketlift.graphql.auth import request_from_info, require_seller, require_staff
 from marketlift.graphql.errors import not_found_error, validation_error
 from subscriptions.models import SellerPlan
+from payments.providers.base import PaymentProviderError
 from subscriptions.services import (
     cancel_subscription,
+    resume_subscription,
     create_seller_plan,
     update_seller_plan,
 )
@@ -27,9 +29,26 @@ class SubscriptionMutation:
                 at_period_end=at_period_end,
                 request=request_from_info(info),
             )
-        except ValidationError as exc:
-            raise validation_error(exc, code="SUBSCRIPTION_VALIDATION_ERROR") from exc
+        except (ValidationError, PaymentProviderError) as exc:
+            raise validation_error(exc if isinstance(exc, ValidationError) else ValidationError(str(exc)), code="SUBSCRIPTION_VALIDATION_ERROR") from exc
         return subscription_to_type(item)
+
+    @strawberry.mutation
+    def resume_my_subscription(self, info: strawberry.Info) -> SellerSubscriptionType:
+        seller = require_seller(info)
+        try:
+            item = resume_subscription(seller=seller, actor=seller.user, request=request_from_info(info))
+        except (ValidationError, PaymentProviderError) as exc:
+            raise validation_error(exc if isinstance(exc, ValidationError) else ValidationError(str(exc)), code="SUBSCRIPTION_VALIDATION_ERROR") from exc
+        return subscription_to_type(item)
+
+    @strawberry.mutation
+    def create_seller_billing_portal(self, info: strawberry.Info, plan_id: str | None = None, billing_cycle: str | None = None) -> str:
+        from subscriptions.stripe_billing import billing_portal
+        try:
+            return billing_portal(seller=require_seller(info), plan_id=plan_id, billing_cycle=billing_cycle)
+        except (ValidationError, PaymentProviderError) as exc:
+            raise validation_error(exc if isinstance(exc, ValidationError) else ValidationError(str(exc)), code="BILLING_PORTAL_UNAVAILABLE") from exc
 
     @strawberry.mutation
     def create_seller_plan(
@@ -62,8 +81,8 @@ class SubscriptionMutation:
                 actor=actor,
                 request=request_from_info(info),
             )
-        except ValidationError as exc:
-            raise validation_error(exc, code="SUBSCRIPTION_VALIDATION_ERROR") from exc
+        except (ValidationError, PaymentProviderError) as exc:
+            raise validation_error(exc if isinstance(exc, ValidationError) else ValidationError(str(exc)), code="SUBSCRIPTION_VALIDATION_ERROR") from exc
         return plan_to_type(plan)
 
     @strawberry.mutation
@@ -101,6 +120,6 @@ class SubscriptionMutation:
                 actor=actor,
                 request=request_from_info(info),
             )
-        except ValidationError as exc:
-            raise validation_error(exc, code="SUBSCRIPTION_VALIDATION_ERROR") from exc
+        except (ValidationError, PaymentProviderError) as exc:
+            raise validation_error(exc if isinstance(exc, ValidationError) else ValidationError(str(exc)), code="SUBSCRIPTION_VALIDATION_ERROR") from exc
         return plan_to_type(plan)

@@ -38,16 +38,31 @@ class VerificationMutation:
         try:
             from verifications.didit_services import available, submit_details
 
+            legal_name = input.legal_name or ""
+            if input.first_name is not None or input.last_name is not None:
+                if (
+                    not (input.first_name or "").strip()
+                    or not (input.last_name or "").strip()
+                ):
+                    raise ValidationError(
+                        "Enter your first name and last name (surname)."
+                    )
+                legal_name = " ".join(
+                    (input.first_name.strip(), input.last_name.strip())
+                )
             if available(seller):
-                if input.country_code not in (
-                    None,
-                    "BR",
-                ) or input.identity_type not in (None, "cpf"):
-                    raise ValidationError("Brazil verification requires a CPF.")
+                country = seller.country_code
+                accepted_identity = (
+                    ("cpf",) if country == "BR" else ("national_id",)
+                )
+                if input.country_code not in (None, country) or input.identity_type not in (None, *accepted_identity):
+                    raise ValidationError("Use the identity document required for your seller market.")
                 item = submit_details(
                     seller=seller,
                     cpf=input.identity_number or input.cpf or "",
-                    legal_name=input.legal_name,
+                    legal_name=legal_name,
+                    first_name=input.first_name,
+                    last_name=input.last_name,
                     birth_date=input.birth_date,
                     consent=input.consent,
                 )
@@ -58,7 +73,7 @@ class VerificationMutation:
                 identity_type=input.identity_type,
                 country_code=input.country_code,
                 cpf=input.cpf,
-                legal_name=input.legal_name,
+                legal_name=legal_name,
                 birth_date=input.birth_date,
                 document_type=input.document_type or "",
                 document_front_url=input.document_front_url or "",
@@ -123,7 +138,7 @@ class VerificationMutation:
 
         require_staff(info, roles={"admin", "moderator"})
         try:
-            item = refresh(_get(id))
+            item = refresh(_get(id), for_admin=True)
         except ValidationError as exc:
             raise validation_error(
                 exc, code="VERIFICATION_REFRESH_UNAVAILABLE"

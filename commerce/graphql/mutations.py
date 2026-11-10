@@ -20,17 +20,16 @@ from commerce.models import CommercePayment, Dispute, Order, Settlement
 from commerce.providers.base import CommerceProviderError
 from commerce.services import (
     configure_listing_commerce,
+    resolve_category_policy,
     mark_order_processing,
     mark_order_shipped,
     open_order_dispute,
     refund_order,
     set_category_commerce_policy,
 )
-from commerce.stripe_runtime import (
-    activate_seller_payments,
-    create_checkout_order,
-    withdraw_available_balance,
-)
+from commerce.services import activate_seller_payments
+from commerce.seller_payouts import get_seller_payout_adapter
+from commerce.checkout_reliability import create_checkout_order
 
 from .mappers import (
     category_policy_to_type,
@@ -80,8 +79,71 @@ def _order_for_seller(seller, order_id) -> Order:
         raise not_found_error("Order", code="ORDER_NOT_FOUND") from exc
 
 
+@strawberry.input
+class ListingCheckoutConfigurationInput:
+    listing_id: strawberry.ID
+    checkout_enabled: bool
+    stock_quantity: int
+    shipping_enabled: bool
+    local_delivery_enabled: bool
+    pickup_enabled: bool
+    package_weight_grams: int | None = None
+    package_length_cm: int | None = None
+    package_width_cm: int | None = None
+    package_height_cm: int | None = None
+
+
 @strawberry.type
 class CommerceMutation:
+    @strawberry.mutation
+    def configure_listings_commerce(
+        self,
+        info: strawberry.Info,
+        configurations: list[ListingCheckoutConfigurationInput],
+    ) -> bool:
+        """Apply one seller's eligible listing changes atomically.
+
+        Nothing is persisted if any listing is ineligible, not owned by this
+        seller, unpublished, or fails the existing checkout validations.
+        """
+        seller = require_seller(info)
+        if not configurations or len(configurations) > 500:
+            raise validation_error(
+                ValidationError("Select between 1 and 500 listings to update."),
+                code="COMMERCE_LISTING_VALIDATION_ERROR",
+            )
+        seen: set[str] = set()
+        try:
+            with transaction.atomic():
+                for item in configurations:
+                    listing_id = str(item.listing_id)
+                    if listing_id in seen:
+                        raise ValidationError("A listing may only be updated once.")
+                    seen.add(listing_id)
+                    listing = _owned_listing(seller, listing_id)
+                    if listing.status != "published":
+                        raise ValidationError("Only published listings can enable online sales.")
+                    if resolve_category_policy(listing.category).mode == "disabled":
+                        raise ValidationError("This listing does not support online checkout.")
+                    configure_listing_commerce(
+                        listing=listing,
+                        checkout_enabled=item.checkout_enabled,
+                        stock_quantity=item.stock_quantity,
+                        shipping_enabled=item.shipping_enabled if item.checkout_enabled else False,
+                        local_delivery_enabled=item.local_delivery_enabled if item.checkout_enabled else False,
+                        pickup_enabled=item.pickup_enabled if item.checkout_enabled else False,
+                        package_weight_grams=item.package_weight_grams if item.shipping_enabled and item.checkout_enabled else None,
+                        package_length_cm=item.package_length_cm if item.shipping_enabled and item.checkout_enabled else None,
+                        package_width_cm=item.package_width_cm if item.shipping_enabled and item.checkout_enabled else None,
+                        package_height_cm=item.package_height_cm if item.shipping_enabled and item.checkout_enabled else None,
+                    )
+        except ValidationError as exc:
+            raise validation_error(
+                exc, code="COMMERCE_LISTING_VALIDATION_ERROR"
+            ) from exc
+        return True
+
+
     @strawberry.mutation
     def configure_listing_commerce(
         self,
@@ -179,6 +241,34 @@ class CommerceMutation:
         )
 
     @strawberry.mutation
+    def refresh_my_order_payment(
+        self, info: strawberry.Info, order_id: strawberry.ID
+    ) -> OrderType:
+        """Buyer-requested status check; provider, not browser, decides outcome."""
+        from django.core.cache import cache
+        from commerce.checkout_reconciliation import reconcile_pending_checkout
+
+        user = require_user(info)
+        order = _order_for_buyer(user, order_id)
+        if order.status == Order.Status.PENDING_PAYMENT:
+            throttle_key = f"ml:checkout:refresh:{user.pk}:{order.pk}"
+            try:
+                allowed = cache.add(throttle_key, "1", timeout=20)
+            except Exception:
+                # If shared throttle storage fails, don't create unlimited
+                # synchronous upstream provider requests.
+                allowed = False
+            if allowed:
+                try:
+                    reconcile_pending_checkout(order.pk)
+                except CommerceProviderError as exc:
+                    raise _provider_error(exc) from exc
+                except ValidationError as exc:
+                    raise validation_error(exc, code="PAYMENT_STATUS_UNAVAILABLE") from exc
+        order.refresh_from_db()
+        return order_to_type(order, buyer_view=True)
+
+    @strawberry.mutation
     def mark_commerce_order_processing(
         self, info: strawberry.Info, order_id: strawberry.ID
     ) -> OrderType:
@@ -259,7 +349,7 @@ class CommerceMutation:
     def withdraw_seller_balance(self, info: strawberry.Info) -> PayoutPayload:
         seller = require_seller(info)
         try:
-            payload = withdraw_available_balance(seller=seller)
+            payload = get_seller_payout_adapter(country_code=seller.country_code).withdraw(seller=seller)
         except ValidationError as exc:
             raise validation_error(
                 exc, code="PAYOUT_VALIDATION_ERROR", status=409
@@ -332,8 +422,18 @@ class CommerceMutation:
                         order=order,
                         reason="Admin dispute resolution",
                     )
-                    dispute.status = Dispute.Status.RESOLVED_BUYER
+                    # Paystack refunds are asynchronous: the dispute is not
+                    # resolved until refund.processed confirms buyer repayment.
+                    if order.currency != "GHS":
+                        dispute.status = Dispute.Status.RESOLVED_BUYER
                 elif resolution == "seller":
+                    # The buyer refund may have been accepted upstream even if
+                    # its acknowledgement timed out. Never reopen a payout
+                    # while a Paystack refund intent exists.
+                    if order.status in {Order.Status.REFUND_PENDING, Order.Status.REFUNDED}:
+                        raise ValidationError(
+                            "A buyer refund has started; seller proceeds cannot be released."
+                        )
                     payment = (
                         order.payments.select_for_update()
                         .order_by("-created_at")
@@ -370,8 +470,9 @@ class CommerceMutation:
                 else:
                     raise ValidationError({"resolution": "Use 'buyer' or 'seller'."})
 
-                dispute.resolved_at = timezone.now()
-                dispute.save(update_fields=("status", "resolved_at", "updated_at"))
+                if dispute.status != Dispute.Status.OPEN:
+                    dispute.resolved_at = timezone.now()
+                    dispute.save(update_fields=("status", "resolved_at", "updated_at"))
         except (Dispute.DoesNotExist, ValueError) as exc:
             raise not_found_error("Dispute", code="DISPUTE_NOT_FOUND") from exc
         except ValidationError as exc:

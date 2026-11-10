@@ -35,6 +35,8 @@ from .serializers import (
     AdminLoginRequestSerializer,
     AdminLoginVerifySerializer,
     LoginSerializer,
+    AccountRecoveryRequestSerializer,
+    AccountRecoveryConfirmSerializer,
     PasswordResetRequestSerializer,
     PasswordResetSerializer,
     RegisterSerializer,
@@ -221,6 +223,10 @@ class AdminLoginVerifyView(APIView):
                 {"detail": getattr(exc, "messages", [str(exc)])[0]}, status=400
             )
         login(request, user, backend="django.contrib.auth.backends.ModelBackend")
+        # A marketplace login for the same user is not an admin login.
+        # Only successful admin email-code verification grants this session
+        # access to staff GraphQL operations.
+        request.session["marketlift_admin_mfa_verified"] = True
         record_audit_event(
             actor=user,
             action="auth.admin_login",
@@ -428,3 +434,57 @@ class PasswordResetView(APIView):
                 {"detail": getattr(exc, "messages", [str(exc)])[0]}, status=400
             )
         return Response({"success": True})
+
+
+@method_decorator(csrf_protect, name="dispatch")
+class AccountRecoveryRequestView(APIView):
+    """Send a one-time code only for owner-closed accounts, without enumeration."""
+    authentication_classes = []
+    permission_classes = [AllowAny]
+
+    def post(self, request):
+        from accounts.recovery import request_account_recovery
+
+        enforce_rate_limit(request, "account-recovery-request", limit=6, window=3600)
+        serializer = AccountRecoveryRequestSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        email = serializer.validated_data["email"].strip().lower()
+        enforce_identity_rate_limit(
+            "account-recovery-email", email, limit=3, window=3600,
+        )
+        request_account_recovery(identifier=email)
+        return Response({
+            "success": True,
+            "detail": "If this closed account is eligible, a recovery code has been emailed.",
+        })
+
+
+@method_decorator(csrf_protect, name="dispatch")
+class AccountRecoveryConfirmView(APIView):
+    """Only verified email owners can restore the same inactive account."""
+    authentication_classes = []
+    permission_classes = [AllowAny]
+
+    def post(self, request):
+        from accounts.recovery import confirm_account_recovery
+
+        enforce_rate_limit(request, "account-recovery-confirm", limit=12, window=900)
+        serializer = AccountRecoveryConfirmSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        email = serializer.validated_data["email"].strip().lower()
+        enforce_identity_rate_limit(
+            "account-recovery-confirm-email", email, limit=6, window=900,
+        )
+        try:
+            confirm_account_recovery(
+                identifier=email, code=serializer.validated_data["code"],
+            )
+        except ValidationError:
+            return Response(
+                {"detail": "Invalid or expired account recovery code."},
+                status=400,
+            )
+        return Response({
+            "success": True,
+            "detail": "Account recovered. Sign in with your existing credentials.",
+        })

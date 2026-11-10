@@ -71,6 +71,7 @@ The seed is idempotent and mirrors the current frontend category/plan/promotion 
 - [Authentication](docs/AUTH.md)
 - [GraphQL design](docs/GRAPHQL.md)
 - [Uploads/media](docs/UPLOADS.md)
+- [Stripe seller subscriptions and billing](docs/SELLER_SUBSCRIPTIONS.md)
 - [State transitions](docs/STATE_TRANSITIONS.md)
 - [Security](docs/SECURITY.md)
 - [Transactional email](docs/EMAIL.md)
@@ -85,3 +86,7 @@ Export the exact GraphQL SDL with:
 ```bash
 uv run python manage.py export_graphql_schema
 ```
+
+## Error reporting
+
+See [Sentry setup](docs/SENTRY.md) for project creation, deployment variables, source maps, and privacy defaults.

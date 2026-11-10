@@ -149,6 +149,7 @@ class AccountSettings(UUIDTimeStampedModel):
     email_messages = models.BooleanField(default=True)
     email_listing_updates = models.BooleanField(default=True)
     email_recommendations = models.BooleanField(default=True)
+    recommendations_checked_at = models.DateTimeField(null=True, blank=True)
     push_messages = models.BooleanField(default=True)
     push_listing_updates = models.BooleanField(default=True)
     marketing_emails = models.BooleanField(default=False)
@@ -160,6 +161,62 @@ class AccountSettings(UUIDTimeStampedModel):
 
     def __str__(self) -> str:
         return f"Settings for {self.user_id}"
+
+
+class AccountDeletionRequest(UUIDTimeStampedModel):
+    """Explicit personal-data erasure request (legacy internal model name).
+
+    A privacy reviewer must resolve retention obligations before completion.
+    Never convert this record into a claim that external files or payment
+    provider records have been deleted automatically.
+    """
+
+    class Status(models.TextChoices):
+        REQUESTED = "requested", "Requested"
+        REVIEW_REQUIRED = "review_required", "Retention review required"
+
+    user = models.OneToOneField(
+        User, on_delete=models.PROTECT, related_name="deletion_request"
+    )
+    status = models.CharField(
+        max_length=20, choices=Status.choices,
+        default=Status.REQUESTED, db_index=True,
+    )
+    requested_at = models.DateTimeField()
+    review_after = models.DateTimeField(db_index=True)
+    review_started_at = models.DateTimeField(null=True, blank=True)
+    # Categorical reasons only: no IDs, documents, personal names or messages.
+    retention_reasons = models.JSONField(default=list, blank=True)
+
+    class Meta:
+        ordering = ("requested_at",)
+        verbose_name = "personal-data erasure request"
+        verbose_name_plural = "personal-data erasure requests"
+
+    def __str__(self) -> str:
+        return f"Deletion request {self.pk} ({self.status})"
+
+
+class AccountRecoveryChallenge(UUIDTimeStampedModel):
+    """Single-use email proof for reopening an owner-closed account.
+
+    Recovery codes are keyed digests and never stored in plaintext. A separate
+    privacy-erasure request permanently disables this recovery path.
+    """
+
+    user = models.ForeignKey(
+        User, on_delete=models.CASCADE, related_name="account_recovery_challenges"
+    )
+    code_digest = models.CharField(max_length=64)
+    expires_at = models.DateTimeField(db_index=True)
+    consumed_at = models.DateTimeField(null=True, blank=True)
+    attempts = models.PositiveSmallIntegerField(default=0)
+
+    class Meta:
+        ordering = ("-created_at",)
+        indexes = [
+            models.Index(fields=("user", "consumed_at", "-created_at"), name="acct_recovery_user_idx")
+        ]
 
 
 class EmailVerificationChallenge(UUIDTimeStampedModel):

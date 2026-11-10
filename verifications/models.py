@@ -48,6 +48,8 @@ class VerificationSubmission(UUIDTimeStampedModel):
     cpf_digest = models.CharField(max_length=64, blank=True, default="", db_index=True)
     cpf_masked = models.CharField(max_length=14, blank=True, default="")
     legal_name = models.CharField(max_length=160)
+    first_name = models.CharField(max_length=160, blank=True, default="")
+    last_name = models.CharField(max_length=160, blank=True, default="")
     birth_date = models.DateField()
     document_type = models.CharField(
         max_length=24, choices=DocumentType.choices, blank=True

@@ -3,6 +3,7 @@ from decimal import Decimal
 from unittest.mock import Mock, patch
 
 from django.contrib.auth import get_user_model
+from django.core.exceptions import ValidationError
 from django.test import TestCase, override_settings
 from django.utils import timezone
 
@@ -23,6 +24,22 @@ from sellers.models import SellerProfile
 
 @override_settings(MARKETLIFT_COMMERCE_ENABLED=True, STRIPE_SECRET_KEY="sk_test_stub", STRIPE_WEBHOOK_SECRET="whsec_stub", STRIPE_CONNECT_WEBHOOK_SECRET="whsec_connect_stub")
 class StripeCommerceTests(TestCase):
+    @patch("commerce.stripe_runtime.get_commerce_provider")
+    def test_corrected_account_request_reuses_versioned_key_after_link_failure(self, factory):
+        provider = factory.return_value
+        provider.code = "stripe"
+        provider.create_recipient.return_value = {"id": "acct_retry"}
+        provider.create_kyc_link.side_effect = [
+            CommerceProviderError("simulated timeout"),
+            {"url": "https://connect.stripe.com/setup/test"},
+        ]
+        with self.assertRaises(CommerceProviderError):
+            activate_seller_payments(seller=self.seller)
+        account = activate_seller_payments(seller=self.seller)
+        self.assertEqual(account.provider_recipient_id, "acct_retry")
+        keys = [call.kwargs["idempotency_key"] for call in provider.create_recipient.call_args_list]
+        self.assertEqual(keys, [f"stripe-connect-account:recipient-only-v2:{self.seller.id}"] * 2)
+
     def setUp(self):
         User = get_user_model()
         self.seller_user = User.objects.create_user(
@@ -343,6 +360,16 @@ class StripeCommerceTests(TestCase):
         )
         provider = Mock()
         provider.code = "stripe"
+        provider.get_recipient.return_value = {
+            "configuration": {
+                "recipient": {
+                    "capabilities": {
+                        "stripe_balance": {"stripe_transfers": {"status": "active"}}
+                    }
+                }
+            },
+            "requirements": {"summary": {"minimum_deadline": {"status": "none"}}},
+        }
         provider.create_transfer.side_effect = CommerceProviderError(
             "destination is not ready",
             retryable=False,
@@ -357,6 +384,30 @@ class StripeCommerceTests(TestCase):
         self.assertEqual(settlement.status, Settlement.Status.AVAILABLE)
         self.assertEqual(settlement.payout_idempotency_key, "")
         self.assertIsNone(settlement.payout_requested_at)
+
+    def test_withdrawal_refreshes_restricted_stripe_account_before_transfer(self):
+        account = self._activate_with_stripe_webhook()
+        self.assertEqual(account.status, SellerPaymentAccount.Status.ACTIVE)
+        provider = Mock()
+        provider.code = "stripe"
+        provider.get_recipient.return_value = {
+            "configuration": {
+                "recipient": {
+                    "capabilities": {
+                        "stripe_balance": {"stripe_transfers": {"status": "restricted"}}
+                    }
+                }
+            },
+            "requirements": {"summary": {"minimum_deadline": {"status": "past_due"}}},
+        }
+        with patch("commerce.stripe_runtime.get_commerce_provider", return_value=provider):
+            with self.assertRaises(ValidationError):
+                withdraw_available_balance(seller=self.seller)
+        account.refresh_from_db()
+        self.assertEqual(account.status, SellerPaymentAccount.Status.RESTRICTED)
+        self.assertFalse(account.payouts_enabled)
+        provider.get_recipient.assert_called_once_with(account.provider_recipient_id)
+        provider.create_transfer.assert_not_called()
 
     def test_release_transfers_only_available_settlements_to_connected_account(self):
         self._activate_with_stripe_webhook()
@@ -390,6 +441,16 @@ class StripeCommerceTests(TestCase):
 
         provider = Mock()
         provider.code = "stripe"
+        provider.get_recipient.return_value = {
+            "configuration": {
+                "recipient": {
+                    "capabilities": {
+                        "stripe_balance": {"stripe_transfers": {"status": "active"}}
+                    }
+                }
+            },
+            "requirements": {"summary": {"minimum_deadline": {"status": "none"}}},
+        }
         provider.create_transfer.return_value = {
             "id": "tr_marketlift",
             "status": "succeeded",
@@ -411,6 +472,75 @@ class StripeCommerceTests(TestCase):
     MARKETLIFT_FRONTEND_URL="https://marketlift.example",
 )
 class StripeProviderSdkTests(TestCase):
+    @patch("requests.Session.request")
+    def test_real_onboarding_sdk_timeout_is_retryable_without_hidden_retries(self, request):
+        import requests
+        from commerce.providers.stripe import StripeCommerceProvider
+
+        request.side_effect = requests.exceptions.Timeout("simulated transport timeout")
+        provider = StripeCommerceProvider()
+        with self.assertRaises(CommerceProviderError) as raised:
+            provider.create_recipient(
+                payload={"email": "seller@example.invalid"},
+                idempotency_key="stable-seller-account-key",
+            )
+        self.assertTrue(raised.exception.retryable)
+        self.assertEqual(request.call_count, 1)
+        self.assertEqual(request.call_args.kwargs["timeout"], (3.0, 6.0))
+        self.assertEqual(request.call_args.kwargs["headers"]["Idempotency-Key"], "stable-seller-account-key")
+
+    @patch("commerce.providers.stripe.StripeClient")
+    def test_onboarding_uses_bounded_requests_without_automatic_retries(self, factory):
+        from commerce.providers.stripe import StripeCommerceProvider
+
+        main, interactive = Mock(), Mock()
+        factory.side_effect = [main, interactive]
+        interactive.v2.core.accounts.create.return_value = {"id": "acct_test"}
+        interactive.v2.core.account_links.create.return_value = {
+            "url": "https://connect.stripe.com/setup/test"
+        }
+        provider = StripeCommerceProvider()
+        provider.create_recipient(
+            payload={"email": "seller@example.invalid"},
+            idempotency_key="seller-stable-key",
+        )
+        provider.create_kyc_link("acct_test")
+        interactive_options = factory.call_args_list[1].kwargs
+        self.assertEqual(interactive_options["max_network_retries"], 0)
+        self.assertEqual(interactive_options["http_client"]._timeout, (3.0, 6.0))
+        main.v2.core.accounts.create.assert_not_called()
+        self.assertEqual(
+            interactive.v2.core.accounts.create.call_args.args[1]["idempotency_key"],
+            "seller-stable-key",
+        )
+
+    @patch("commerce.providers.stripe.StripeClient")
+    def test_onboarding_failure_logs_only_safe_operation_and_status(self, factory):
+        import stripe
+        from commerce.providers.stripe import StripeCommerceProvider
+
+        factory.return_value.v2.core.accounts.create.side_effect = (
+            stripe.InvalidRequestError(
+                "private applicant details",
+                "identity",
+                code="account_invalid",
+                http_status=400,
+            )
+        )
+        provider = StripeCommerceProvider()
+        with self.assertLogs("commerce.providers.stripe", level="WARNING") as logs:
+            with self.assertRaises(CommerceProviderError):
+                provider.create_recipient(
+                    payload={"email": "seller@example.invalid"},
+                    idempotency_key="stable",
+                )
+        output = " ".join(logs.output)
+        self.assertIn("operation=create_recipient_only_account", output)
+        self.assertIn("http_status=400", output)
+        self.assertIn("code=account_invalid", output)
+        self.assertNotIn("private applicant", output)
+        self.assertNotIn("seller@example", output)
+
     @patch("commerce.providers.stripe.StripeClient")
     def test_accounts_v2_creation_uses_recipient_configuration_without_legacy_type(
         self,
@@ -439,19 +569,29 @@ class StripeProviderSdkTests(TestCase):
         self.assertNotIn("type", params)
         self.assertEqual(params["dashboard"], "express")
         self.assertEqual(params["identity"], {"country": "br"})
-        self.assertEqual(
-            params["defaults"]["responsibilities"],
-            {
-                "fees_collector": "application",
-                "losses_collector": "application",
-            },
-        )
+        # Recipient-only is the preferred Stripe Accounts v2 configuration.
+        # A merchant configuration is requested only after an explicit provider
+        # capability dependency error.
+        self.assertNotIn("defaults", params)
+        self.assertNotIn("merchant", params["configuration"])
         self.assertTrue(
             params["configuration"]["recipient"]["capabilities"][
                 "stripe_balance"
             ]["stripe_transfers"]["requested"]
         )
         self.assertEqual(options["idempotency_key"], "seller-account:test")
+        stripe_client.v2.core.accounts.retrieve.return_value = {
+            "configuration": {"recipient": {}}
+        }
+        stripe_client.v2.core.account_links.create.return_value = {
+            "url": "https://connect.stripe.com/setup/test"
+        }
+        provider.create_kyc_link(result["id"])
+        onboarding = stripe_client.v2.core.account_links.create.call_args.args[0]
+        self.assertEqual(
+            onboarding["use_case"]["account_onboarding"]["configurations"],
+            ["recipient"],
+        )
 
     @patch("commerce.providers.stripe.StripeClient")
     def test_checkout_keeps_seller_transfer_out_of_initial_charge(

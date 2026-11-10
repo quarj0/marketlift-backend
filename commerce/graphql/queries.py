@@ -25,7 +25,9 @@ from commerce.services import (
     resolve_category_policy,
     seller_wallet,
 )
-from commerce.stripe_runtime import sync_seller_payment_account_from_stripe
+from commerce.seller_payouts import get_seller_payout_adapter
+
+from .types import GhanaPayoutInstitutionType
 
 from .mappers import (
     category_policy_to_type,
@@ -38,6 +40,7 @@ from .mappers import (
     wallet_to_type,
 )
 from .types import (
+    SellerPayoutSetupOptionsType,
     AdminCommerceSummaryType,
     CategoryCommercePolicyType,
     CheckoutQuoteType,
@@ -185,7 +188,7 @@ class CommerceQuery:
                 subtotal_cents=subtotal_cents,
                 shipping_amount_cents=shipping_amount_cents,
                 total_cents=subtotal_cents + shipping_amount_cents,
-                currency="BRL",
+                currency="GHS" if listing.seller.country_code == "GH" else "BRL",
             )
         except ValidationError as exc:
             raise validation_error(exc, code="CHECKOUT_QUOTE_VALIDATION_ERROR") from exc
@@ -267,6 +270,37 @@ class CommerceQuery:
         return wallet_to_type(seller_wallet(seller))
 
     @strawberry.field
+    def my_seller_payout_setup_options(
+        self, info: strawberry.Info
+    ) -> SellerPayoutSetupOptionsType:
+        seller = require_seller(info)
+        options = get_seller_payout_adapter(country_code=seller.country_code).options
+        return SellerPayoutSetupOptionsType(
+            provider=options.provider,
+            payout_methods=list(options.payout_methods),
+            onboarding_type=options.onboarding_type,
+            requires_provider_verification=options.requires_provider_verification,
+        )
+
+    @strawberry.field
+    def ghana_payout_institutions(
+        self, info: strawberry.Info, payout_method: str
+    ) -> list[GhanaPayoutInstitutionType]:
+        seller = require_seller(info)
+        if seller.country_code != "GH":
+            raise validation_error(ValidationError("Ghana sellers only."), code="MARKET_NOT_SUPPORTED")
+        from commerce.flags import require_country_commerce_ready
+        from commerce.providers.paystack import GhanaPaystackClient
+        try:
+            require_country_commerce_ready("GH")
+            rows = GhanaPaystackClient().list_institutions(payout_method=payout_method)
+        except ValidationError as exc:
+            raise validation_error(exc, code="PAYOUT_CONFIGURATION_ERROR") from exc
+        except CommerceProviderError as exc:
+            raise domain_error("Payout providers are temporarily unavailable.", code="PAYMENT_PROVIDER_ERROR", status=502) from exc
+        return [GhanaPayoutInstitutionType(**row) for row in rows]
+
+    @strawberry.field
     def my_seller_payment_account(
         self, info: strawberry.Info
     ) -> SellerPaymentAccountType | None:
@@ -274,7 +308,7 @@ class CommerceQuery:
         try:
             # Stripe's live Accounts v2 state is authoritative. The local row is
             # only the seller-to-Stripe account mapping plus an audit/cache copy.
-            account = sync_seller_payment_account_from_stripe(seller=seller)
+            account = get_seller_payout_adapter(country_code=seller.country_code).refresh(seller=seller)
         except ValidationError as exc:
             raise validation_error(
                 exc,

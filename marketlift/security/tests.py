@@ -124,7 +124,8 @@ class SecurityHardeningTests(TestCase):
             is_staff=True,
             admin_role=User.AdminRole.SUPPORT,
         )
-        info = SimpleNamespace(context=SimpleNamespace(user=staff))
+        from marketlift.admin_test_helpers import admin_info
+        info = admin_info(staff)
         self.assertIs(require_staff(info, roles={"support"}), staff)
         with self.assertRaises(GraphQLError):
             require_staff(info, roles={"admin"})

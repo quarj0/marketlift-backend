@@ -139,8 +139,9 @@ def filter_status(qs, area, status):
         return qs
     if area == "users":
         filters = {
-            "active": Q(is_active=True, suspended_at__isnull=True),
-            "pending": Q(is_active=False, suspended_at__isnull=True),
+            "active": Q(is_active=True, suspended_at__isnull=True, deactivated_at__isnull=True),
+            "pending": Q(is_active=False, suspended_at__isnull=True, deactivated_at__isnull=True),
+            "deactivated": Q(deactivated_at__isnull=False, suspended_at__isnull=True),
             "suspended": Q(suspended_at__isnull=False),
         }
     elif area == "sellers":

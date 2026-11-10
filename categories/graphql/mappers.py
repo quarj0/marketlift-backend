@@ -28,6 +28,8 @@ def category_to_summary(category) -> CategorySummaryType:
         icon=category.icon,
         image_url=_category_image_url(category),
         active=category.active,
+        minimum_images=category.minimum_images,
+        search_keywords=list(category.search_keywords or []),
         subcategories=[
             category_to_summary(child)
             for child in category.subcategories.all()
@@ -44,6 +46,8 @@ def category_to_type(category) -> CategoryType:
         icon=category.icon,
         image_url=_category_image_url(category),
         active=category.active,
+        minimum_images=category.minimum_images,
+        search_keywords=list(category.search_keywords or []),
         schema_version=category.schema_version,
         description=category.description,
         pricing=CategoryPricingType(
@@ -96,6 +100,7 @@ def category_to_type(category) -> CategoryType:
                 ),
             )
             for field in category.fields.all()
+            if field.active
         ],
         subcategories=[
             category_to_summary(c) for c in category.subcategories.all() if c.active

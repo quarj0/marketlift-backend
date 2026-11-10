@@ -60,6 +60,7 @@ def serialize_search_listing(listing) -> dict:
         "negotiable": bool(listing.negotiable),
         "featured": "featured" in codes,
         "topSearch": "top_search" in codes,
+        "homepage": "homepage" in codes,
         "urgent": "urgent" in codes,
         "distanceKm": getattr(listing, "search_distance_km", None),
     }

@@ -1,12 +1,16 @@
 from __future__ import annotations
 
+import logging
 import os
+import re
 
 import stripe
 from django.conf import settings
 from stripe import StripeClient
 
 from .base import CommerceProvider, CommerceProviderError
+
+logger = logging.getLogger(__name__)
 
 
 def _stripe_object_to_dict(value) -> dict:
@@ -34,9 +38,11 @@ class StripeCommerceProvider(CommerceProvider):
     the matching Stripe API version automatically, so Marketlift deliberately
     does not set Stripe-Version itself.
 
-    Connected sellers use Accounts v2 with the recipient configuration because
-    Marketlift is the merchant of record for the buyer charge. Buyer payments are
-    created on the platform, then the seller share is transferred only after the
+    Connected sellers use Accounts v2 recipient capabilities first. When Stripe
+    explicitly requires a merchant capability for the platform configuration,
+    the adapter falls back to its proven merchant+recipient request.
+    Buyer payments are created on the platform, then the seller share is
+    transferred only after the
     Marketlift delivery/buyer-protection workflow releases the settlement.
     """
 
@@ -64,8 +70,16 @@ class StripeCommerceProvider(CommerceProvider):
             self.secret_key,
             max_network_retries=2,
         )
+        # Interactive onboarding can make two sequential requests. Keep its
+        # network budget below the browser's 30s activation deadline. Retrying
+        # account creation uses the existing stable seller idempotency key.
+        self.onboarding_client = StripeClient(
+            self.secret_key,
+            max_network_retries=0,
+            http_client=stripe.RequestsClient(timeout=(3.0, 6.0)),
+        )
 
-    def _call(self, operation, *args, **kwargs) -> dict:
+    def _call(self, operation, *args, operation_name="request", **kwargs) -> dict:
         """Execute a Stripe SDK call and normalize provider errors."""
         try:
             return _stripe_object_to_dict(operation(*args, **kwargs))
@@ -76,6 +90,20 @@ class StripeCommerceProvider(CommerceProvider):
                 or status_code >= 500
                 or status_code in {408, 409, 429}
             )
+            code = getattr(exc, "code", None)
+            safe_code = (
+                code
+                if isinstance(code, str) and re.fullmatch(r"[a-zA-Z0-9_]{1,80}", code)
+                else "unknown"
+            )
+            # No keys, account IDs, payloads or raw provider error messages.
+            logger.warning(
+                "Stripe request failed operation=%s http_status=%s code=%s retryable=%s",
+                operation_name,
+                status_code,
+                safe_code,
+                retryable,
+            )
             message = (
                 getattr(exc, "user_message", None)
                 or getattr(exc, "message", None)
@@ -85,16 +113,16 @@ class StripeCommerceProvider(CommerceProvider):
                 f"Stripe request failed: {message}",
                 retryable=retryable,
                 status_code=status_code,
+                code=safe_code,
             ) from exc
 
     def create_recipient(self, *, payload: dict, idempotency_key: str) -> dict:
-        """Create the seller's Accounts v2 recipient account.
+        """Try recipient-only onboarding and use merchant only if Stripe requires it.
 
-        Only the V2 properties required for this Marketlift account model are
-        sent. In particular, there is no legacy top-level Account `type`.
-        `dashboard="express"` gives the seller a Stripe-hosted management
-        experience, while Marketlift remains responsible for pricing, Stripe
-        fees, and losses for this platform-controlled flow.
+        Stripe previously rejected recipient-only in this account with
+        capability_not_available_without_other_capability. Preserve the proven
+        merchant+recipient fallback, using the original idempotency key, without
+        forcing all new sellers through merchant onboarding upfront.
         """
         display_name = str(
             payload.get("display_name")
@@ -114,10 +142,35 @@ class StripeCommerceProvider(CommerceProvider):
         params = {
             "display_name": display_name,
             "contact_email": contact_email,
-            "identity": {
-                "country": country,
-            },
+            "identity": {"country": country},
             "dashboard": "express",
+            "configuration": {
+                "recipient": {
+                    "capabilities": {
+                        "stripe_balance": {
+                            "stripe_transfers": {"requested": True},
+                        },
+                    },
+                },
+            },
+        }
+        try:
+            return self._call(
+                self.onboarding_client.v2.core.accounts.create,
+                params,
+                {"idempotency_key": idempotency_key},
+                operation_name="create_recipient_only_account",
+            )
+        except CommerceProviderError as exc:
+            if exc.code != "capability_not_available_without_other_capability":
+                raise
+
+        # Some Stripe platform/country configurations require the merchant
+        # capability as a dependency. Never retry with the *same* idempotency
+        # key and different parameters; reuse the legacy key for compatibility
+        # with prior Marketlift onboarding attempts.
+        fallback = {
+            **params,
             "defaults": {
                 "responsibilities": {
                     "fees_collector": "application",
@@ -125,61 +178,68 @@ class StripeCommerceProvider(CommerceProvider):
                 },
             },
             "configuration": {
-                "recipient": {
-                    "capabilities": {
-                        "stripe_balance": {
-                            "stripe_transfers": {
-                                "requested": True,
-                            },
-                        },
-                    },
+                **params["configuration"],
+                "merchant": {
+                    "capabilities": {"card_payments": {"requested": True}},
                 },
             },
         }
+        legacy_key = idempotency_key.replace(
+            "recipient-only-v2:", "merchant-recipient-v1:"
+        )
         return self._call(
-            self.stripe_client.v2.core.accounts.create,
-            params,
-            {"idempotency_key": idempotency_key},
+            self.onboarding_client.v2.core.accounts.create,
+            fallback,
+            {"idempotency_key": legacy_key},
+            operation_name="create_merchant_recipient_account_fallback",
         )
 
     def get_recipient(self, recipient_id: str) -> dict:
         """Fetch live onboarding/capability status directly from Stripe."""
         return self._call(
-            self.stripe_client.v2.core.accounts.retrieve,
+            self.onboarding_client.v2.core.accounts.retrieve,
             recipient_id,
             {
                 "include": [
                     "configuration.recipient",
+                    "configuration.merchant",
                     "requirements",
                 ],
             },
+            operation_name="retrieve_account",
         )
 
     def create_kyc_link(self, recipient_id: str) -> dict:
-        """Create a single-use Stripe-hosted Account Link for onboarding."""
+        """Request only the configurations actually present on the account."""
+        account = self.get_recipient(recipient_id)
+        configuration = account.get("configuration") or {}
+        configurations = ["recipient"]
+        if configuration.get("merchant"):
+            configurations.insert(0, "merchant")
         frontend_url = getattr(
             settings,
             "MARKETLIFT_FRONTEND_URL",
             "http://localhost:3001",
         ).rstrip("/")
         return self._call(
-            self.stripe_client.v2.core.account_links.create,
+            self.onboarding_client.v2.core.account_links.create,
             {
                 "account": recipient_id,
                 "use_case": {
                     "type": "account_onboarding",
                     "account_onboarding": {
-                        "configurations": ["recipient"],
+                        "configurations": configurations,
                         "refresh_url": (
                             f"{frontend_url}/selling/payments?stripe=refresh"
                         ),
-                        "return_url": (
-                            f"{frontend_url}/selling/payments"
-                            f"?stripe=return&accountId={recipient_id}"
-                        ),
+                        # The logged-in seller is mapped server-side. Never
+                        # rely on an account ID from a redirect as proof that
+                        # onboarding is complete or to select a Stripe account.
+                        "return_url": f"{frontend_url}/selling/payments?stripe=return",
                     },
                 },
             },
+            operation_name="create_account_link",
         )
 
     def create_customer(self, *, payload: dict, idempotency_key: str) -> dict:
@@ -212,6 +272,30 @@ class StripeCommerceProvider(CommerceProvider):
             retryable=False,
         )
 
+    def get_checkout_session(self, session_id: str) -> dict:
+        """Fetch the authoritative hosted-checkout state after missed webhooks."""
+        if not isinstance(session_id, str) or not session_id.startswith("cs_"):
+            raise CommerceProviderError(
+                "Invalid Stripe checkout session identifier.", retryable=False
+            )
+        return self._call(
+            self.stripe_client.v1.checkout.sessions.retrieve,
+            session_id,
+            operation_name="checkout_session_retrieve",
+        )
+
+    def get_payment_intent(self, intent_id: str) -> dict:
+        """Retrieve the charge belonging to a paid hosted checkout."""
+        if not isinstance(intent_id, str) or not intent_id.startswith("pi_"):
+            raise CommerceProviderError(
+                "Invalid Stripe PaymentIntent identifier.", retryable=False
+            )
+        return self._call(
+            self.stripe_client.v1.payment_intents.retrieve,
+            intent_id,
+            operation_name="payment_intent_retrieve",
+        )
+
     def create_order(self, *, payload: dict, idempotency_key: str) -> dict:
         """Create hosted Checkout on the Marketlift platform account.
 
@@ -234,9 +318,7 @@ class StripeCommerceProvider(CommerceProvider):
             amount = int(item.get("amount") or item.get("unit_amount") or 0)
             quantity = int(item.get("quantity") or 1)
             name = str(
-                item.get("description")
-                or item.get("name")
-                or "Marketlift item"
+                item.get("description") or item.get("name") or "Marketlift item"
             )[:255]
             if amount <= 0 or quantity <= 0:
                 raise CommerceProviderError(
@@ -278,9 +360,7 @@ class StripeCommerceProvider(CommerceProvider):
             "mode": "payment",
             "success_url": payload.get("success_url"),
             "cancel_url": payload.get("cancel_url"),
-            "client_reference_id": (
-                payload.get("code") or payload.get("reference")
-            ),
+            "client_reference_id": (payload.get("code") or payload.get("reference")),
             "customer_email": payload.get("buyer_email"),
             "payment_method_types": [method],
             "line_items": line_items,

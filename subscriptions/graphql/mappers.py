@@ -52,4 +52,6 @@ def subscription_to_type(item):
         current_period_end=item.current_period_end,
         cancel_at_period_end=item.cancel_at_period_end,
         promotion_credits_remaining=item.promotion_credits_remaining,
+        auto_renew=bool(item.provider_subscription_id),
+        provider_status=item.provider_status,
     )

@@ -1,67 +1,100 @@
 name: CI
 
 on:
+  # Do not run unreviewed feature-branch pushes on a persistent server.
   push:
+    branches: [dev, master]
   pull_request:
+    branches: [dev, master]
 
 permissions:
   contents: read
 
+concurrency:
+  group: marketlift-backend-ci-${{ github.ref }}
+  # New PR commits supersede older in-progress tests on the shared runner.
+  # Never cancel a production/development branch push mid-deployment.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   verify:
-    runs-on: ubuntu-latest
-    services:
-      postgres:
-        image: postgis/postgis:17-3.5-alpine
-        env:
-          POSTGRES_DB: marketlift
-          POSTGRES_USER: marketlift
-          POSTGRES_PASSWORD: marketlift
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U marketlift -d marketlift"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 10
-      redis:
-        image: redis:7-alpine
-        ports:
-          - 6379:6379
-        options: >-
-          --health-cmd "redis-cli ping"
-          --health-interval 5s
-          --health-timeout 3s
-          --health-retries 10
+    # On the shared VPS, only repo-local PRs authored by the owner are trusted.
+    # Fork PRs / external authors must use disposable infrastructure instead.
+    if: >-
+      github.event_name != 'pull_request' ||
+      (github.event.pull_request.head.repo.full_name == github.repository &&
+       github.event.pull_request.user.login == 'quarj0')
+    runs-on: [self-hosted, linux, x64, marketlift-backend-ci]
+    timeout-minutes: 45
     env:
-      DATABASE_URL: postgresql://marketlift:marketlift@127.0.0.1:5432/marketlift
-      REDIS_URL: redis://127.0.0.1:6379/0
+      CI: "true"
       EMAIL_BACKEND: django.core.mail.backends.locmem.EmailBackend
       MARKETLIFT_PAYMENTS_ENABLED: "false"
+      MARKETLIFT_COMMERCE_ENABLED: "false"
+      MARKETLIFT_GH_COMMERCE_ENABLED: "false"
+      MARKETLIFT_GH_IDENTITY_LIVE_ENABLED: "false"
       MARKETLIFT_CPF_VERIFICATION_ENABLED: "false"
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout without persistent repository credentials
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: astral-sh/setup-uv@v6
         with:
           enable-cache: true
-      - name: Install GeoDjango system dependencies
+      - name: Verify isolation and available GeoDjango libraries
+        shell: bash
         run: |
-          sudo apt-get update
-          sudo apt-get install --yes --no-install-recommends \
-            binutils \
-            gdal-bin \
-            libgdal-dev \
-            libgeos-dev
-      - run: uv sync --frozen
-      - run: uv run python manage.py check
-      - run: uv run python manage.py makemigrations --check --dry-run
-      - run: uv run python manage.py test
+          set -euo pipefail
+          test ! -r /var/run/docker.sock
+          test -r "$HOME/.config/marketlift-ci/services.env"
+          command -v gdal-config
+          command -v geos-config
+          gdal-config --version
+      - name: Django checks, migrations and tests against isolated CI services
+        shell: bash
+        run: |
+          set -euo pipefail
+          set -a
+          source "$HOME/.config/marketlift-ci/services.env"
+          set +a
+          # --noinput may delete a stale Django test DB left by a canceled
+          # job. Fail closed unless this is EXACTLY our CI-only loopback DB.
+          python3 - <<'PY'
+          import os
+          from urllib.parse import urlsplit
+
+          db = urlsplit(os.environ.get("DATABASE_URL", ""))
+          if (
+              db.scheme not in {"postgres", "postgresql"}
+              or db.hostname != "127.0.0.1"
+              or db.port != 55433
+              or db.username != "marketlift_ci"
+              or db.path != "/marketlift_ci"
+          ):
+              raise SystemExit("Refusing tests outside dedicated Marketlift CI PostGIS")
+          PY
+          uv sync --frozen
+          uv run python manage.py check
+          uv run python manage.py makemigrations --check --dry-run
+          # Critical cross-market and refund-safety checks run first, so a
+          # payment regression fails fast instead of consuming a full-suite run.
+          uv run python manage.py test --noinput \
+            payments.tests_ghana_marketplace.GhanaCommerceTests.test_withdrawal_is_pending_until_paystack_confirms_success \
+            payments.tests_ghana_marketplace.GhanaCommerceTests.test_payout_recipient_stores_only_masked_destination \
+            payments.tests_ghana_marketplace.GhanaCommerceTests.test_refund_remains_pending_until_processed_webhook \
+            payments.tests_ghana_marketplace.GhanaCommerceTests.test_ambiguous_ghana_refund_keeps_committed_hold_for_manual_review \
+            payments.tests_ghana_marketplace.GhanaCommerceTests.test_seller_dispute_resolution_cannot_release_pending_ghana_refund \
+            payments.tests_checkout_reconciliation.CheckoutReconciliationTests.test_successful_session_updates_order_without_webhook \
+            payments.tests_checkout_reconciliation.CheckoutReconciliationTests.test_paid_session_without_charge_is_reconciled_only_after_charge_exists \
+            payments.tests_checkout_reconciliation.CheckoutReconciliationTests.test_stripe_payment_intent_mismatch_never_approves_checkout
+          uv run python manage.py test --noinput
 
   deploy:
     name: Queue Coolify production deployment
     needs: verify
     if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/master' }}
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, linux, x64, marketlift-backend-ci]
     environment: production
     concurrency:
       group: marketlift-api-production
@@ -86,19 +119,28 @@ jobs:
             fi
           done
 
-          install -d -m 700 "$HOME/.ssh"
-          printf '%s\n' "$CONTABO_SSH_PRIVATE_KEY" > "$HOME/.ssh/marketlift_deploy"
-          chmod 600 "$HOME/.ssh/marketlift_deploy"
-          printf '%s\n' "$CONTABO_SSH_KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
-          chmod 600 "$HOME/.ssh/known_hosts"
+          # Persist neither deployment keys nor known-host files in the
+          # self-hosted runner's home between jobs.
+          ssh_dir="$(mktemp -d "${RUNNER_TEMP:-/tmp}/marketlift-deploy-XXXXXX")"
+          trap 'rm -rf "$ssh_dir"' EXIT
+          printf '%s\n' "$CONTABO_SSH_PRIVATE_KEY" > "$ssh_dir/key"
+          printf '%s\n' "$CONTABO_SSH_KNOWN_HOSTS" > "$ssh_dir/known_hosts"
+          chmod 600 "$ssh_dir/key" "$ssh_dir/known_hosts"
 
           # Only forward Coolify's localhost-bound port; no remote shell access.
-          ssh -fN -o BatchMode=yes -o IdentitiesOnly=yes \
+          ssh -N -o BatchMode=yes -o IdentitiesOnly=yes \
             -o StrictHostKeyChecking=yes -o ExitOnForwardFailure=yes \
             -o ConnectTimeout=20 -o ServerAliveInterval=20 \
-            -i "$HOME/.ssh/marketlift_deploy" \
+            -o UserKnownHostsFile="$ssh_dir/known_hosts" -i "$ssh_dir/key" \
             -L 127.0.0.1:18000:127.0.0.1:8000 \
-            "deploy@${CONTABO_HOST}"
+            "deploy@${CONTABO_HOST}" &
+          ssh_pid=$!
+          trap 'kill "$ssh_pid" 2>/dev/null || true; rm -rf "$ssh_dir"' EXIT
+          for attempt in {1..20}; do
+            if (echo > /dev/tcp/127.0.0.1/18000) >/dev/null 2>&1; then break; fi
+            kill -0 "$ssh_pid" 2>/dev/null || exit 1
+            sleep 1
+          done
 
           # A successful response means deployment has been queued, not
           # necessarily that the release has passed its health checks.
@@ -111,7 +153,7 @@ jobs:
     name: Queue Coolify development deployment
     needs: verify
     if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/dev' }}
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, linux, x64, marketlift-backend-ci]
     environment: development
     concurrency:
       group: marketlift-api-development
@@ -151,20 +193,27 @@ jobs:
             exit 0
           fi
 
-          install -d -m 700 "$HOME/.ssh"
-          printf '%s\n' "$CONTABO_DEV_SSH_PRIVATE_KEY" > "$HOME/.ssh/marketlift_dev_deploy"
-          chmod 600 "$HOME/.ssh/marketlift_dev_deploy"
-          printf '%s\n' "$CONTABO_DEV_SSH_KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
-          chmod 600 "$HOME/.ssh/known_hosts"
+          ssh_dir="$(mktemp -d "${RUNNER_TEMP:-/tmp}/marketlift-dev-deploy-XXXXXX")"
+          trap 'rm -rf "$ssh_dir"' EXIT
+          printf '%s\n' "$CONTABO_DEV_SSH_PRIVATE_KEY" > "$ssh_dir/key"
+          printf '%s\n' "$CONTABO_DEV_SSH_KNOWN_HOSTS" > "$ssh_dir/known_hosts"
+          chmod 600 "$ssh_dir/key" "$ssh_dir/known_hosts"
 
           # Coolify API is bound to localhost on the Contabo VPS.
           # SSH tunnelling leaves it private and requires no public API port.
-          ssh -fN -o BatchMode=yes -o IdentitiesOnly=yes \
+          ssh -N -o BatchMode=yes -o IdentitiesOnly=yes \
             -o StrictHostKeyChecking=yes -o ExitOnForwardFailure=yes \
             -o ConnectTimeout=20 -o ServerAliveInterval=20 \
-            -i "$HOME/.ssh/marketlift_dev_deploy" \
+            -o UserKnownHostsFile="$ssh_dir/known_hosts" -i "$ssh_dir/key" \
             -L 127.0.0.1:18001:127.0.0.1:8000 \
-            "deploy@${CONTABO_DEV_HOST}"
+            "deploy@${CONTABO_DEV_HOST}" &
+          ssh_pid=$!
+          trap 'kill "$ssh_pid" 2>/dev/null || true; rm -rf "$ssh_dir"' EXIT
+          for attempt in {1..20}; do
+            if (echo > /dev/tcp/127.0.0.1/18001) >/dev/null 2>&1; then break; fi
+            kill -0 "$ssh_pid" 2>/dev/null || exit 1
+            sleep 1
+          done
 
           # The read-only token verifies this UUID is exactly the staging
           # application, not production. The separate deploy token only queues.

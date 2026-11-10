@@ -19,7 +19,9 @@ from .services import (
     cpf_digest,
     identity_digest,
     mask_cpf,
+    mask_identity,
     normalize_cpf,
+    normalize_identity_number,
     require_identity_verification_enabled,
 )
 
@@ -28,16 +30,41 @@ def available(seller):
     from marketlift.markets.service import identity_provider_for_country_code
 
     return (
-        seller.country_code == "BR"
-        and identity_provider_for_country_code("BR") == "didit"
+        seller.country_code in {"BR", "GH"}
+        and identity_provider_for_country_code(seller.country_code) == "didit"
     )
+
+
+def _sandbox_mode():
+    # IS_PRODUCTION also enables staging's secure HTTP defaults. Only this
+    # explicit non-production allowlist may consume mock identity results.
+    return settings.DIDIT_ENVIRONMENT == "sandbox" and settings.MARKETLIFT_ENV in {
+        "development",
+        "dev",
+        "staging",
+        "test",
+        "testing",
+    }
 
 
 def require_didit(seller, *, payment=False):
     require_identity_verification_enabled()
-    if not available(seller) or not configured(payment=payment):
+    didit_configured = configured(payment=payment) if seller.country_code == "BR" else (
+        configured()
+        and bool(settings.DIDIT_GH_WORKFLOW_ID)
+        and (not payment or bool(settings.DIDIT_WEBHOOK_SECRET))
+    )
+    if not available(seller) or not didit_configured:
         raise ValidationError(
             "Identity verification is not available for your market yet."
+        )
+    if (
+        seller.country_code == "GH"
+        and str(getattr(settings, "MARKETLIFT_ENV", "")).lower() in {"production", "prod"}
+        and not getattr(settings, "MARKETLIFT_GH_IDENTITY_LIVE_ENABLED", False)
+    ):
+        raise ValidationError(
+            "Ghana identity verification is awaiting regulatory approval."
         )
     if seller.is_suspended:
         raise ValidationError("Selling access is suspended.")
@@ -94,23 +121,32 @@ def _identity_matches(row, attempt):
     if not isinstance(row, dict):
         return False
     try:
-        cpf = normalize_cpf(
+        identity = normalize_identity_number(
             row.get("tax_number")
             or row.get("personal_number")
             or row.get("identification_number")
-            or ""
+            or "",
+            country_code=attempt.identity_country_code,
         )
     except ValidationError:
         return False
-    return (
-        identity_digest(cpf, country_code="BR", identity_type="cpf")
-        == attempt.identity_digest
-        and str(row.get("date_of_birth") or "") == attempt.birth_date.isoformat()
-        and _name(
+    if attempt.first_name and row.get("first_name") and row.get("last_name"):
+        name_matches = _name(row["first_name"]) == _name(attempt.first_name) and _name(
+            row["last_name"]
+        ) == _name(attempt.last_name)
+    else:
+        name_matches = _name(
             row.get("full_name")
             or " ".join([row.get("first_name") or "", row.get("last_name") or ""])
-        )
-        == _name(attempt.legal_name)
+        ) == _name(attempt.legal_name)
+    return (
+        identity_digest(
+            identity,
+            country_code=attempt.identity_country_code,
+            identity_type=attempt.identity_type,
+        ) == attempt.identity_digest
+        and str(row.get("date_of_birth") or "") == attempt.birth_date.isoformat()
+        and name_matches
     )
 
 
@@ -161,12 +197,39 @@ def _payment_checks(decision, attempt):
     databases = _rows(decision.get("database_validations"))
     liveness = bool(live) and all(_approved(row) for row in live)
     face = bool(faces) and all(_approved(row) for row in faces)
+    if _sandbox_mode() and decision.get("environment") == "sandbox":
+        # Hosted Sandbox decisions contain synthetic identity fields. They can
+        # exercise the payment flow, but cannot prove ownership of a real CPF.
+        # Require the successful test steps and retain an explicit mock marker.
+        biometric_mock = any(
+            _approved(report)
+            and not report.get("errors")
+            and any(
+                row.get("service_id") in {"bra_cpf_facial", "bra_unico_idcloud"}
+                and row.get("outcome_code") == "MATCH"
+                for row in _rows(report.get("validations"))
+            )
+            for report in databases
+        )
+        return {
+            "sandbox_hosted": True,
+            "liveness": liveness,
+            "sandbox_identity_ownership": (bool(ids) and face) or biometric_mock,
+            "all_steps": all(
+                _approved(row) and not row.get("errors")
+                for row in ids + faces + databases
+            ),
+        }
     document = any(
         _approved(row)
         and row.get("verification_method", "document") == "document"
-        and row.get("issuing_state") == "BRA"
+        and row.get("issuing_state") == ("GHA" if attempt.identity_country_code == "GH" else "BRA")
         and row.get("document_type")
-        in {"Identity Card", "Driver's License", "Passport"}
+        in (
+            {"Identity Card", "National ID", "National Identity Card"}
+            if attempt.identity_country_code == "GH"
+            else {"Identity Card", "Driver's License", "Passport"}
+        )
         and _identity_matches(row, attempt)
         for row in ids
     )
@@ -213,11 +276,18 @@ def _finish(attempt_id, *, status, checks, reference=None):
     seller = SellerProfile.objects.select_for_update().get(pk=seller_id)
     item = V.objects.select_for_update().get(pk=attempt_id)
     previous = item.status
+    # A Didit face/document match must NOT be represented as an NIA
+    # biometric registry result. Hold Ghana in review pending an authorized
+    # source-of-truth integration. This includes Didit's synthetic sandbox.
+    if status == V.Status.VERIFIED and item.identity_country_code == "GH":
+        checks["nia_authoritative_biometric_match"] = False
+        status = V.Status.REVIEW
     if status == V.Status.VERIFIED:
         if seller.is_suspended:
             status = V.Status.REVIEW
         elif (
             item.tier == 2
+            and item.identity_country_code != "GH"
             and not V.objects.filter(
                 seller=seller,
                 tier=1,
@@ -257,6 +327,12 @@ def _finish(attempt_id, *, status, checks, reference=None):
         V.Status.REJECTED: "Verification could not be completed. Review your details and try again.",
         V.Status.PENDING: "Complete your secure verification, then refresh its status.",
     }[status]
+    if checks.get("sandbox_standalone") or checks.get("sandbox_hosted"):
+        item.provider_result = (
+            "Sandbox test approved. No real identity check was performed."
+            if status == V.Status.VERIFIED
+            else "Sandbox test did not complete successfully. No real identity check was performed."
+        )
     if reference:
         item.provider_reference = reference
     item.decided_at = (
@@ -313,10 +389,23 @@ def _finish(attempt_id, *, status, checks, reference=None):
     return item
 
 
-def submit_details(*, seller, cpf, legal_name, birth_date, consent):
+def submit_details(
+    *, seller, cpf, legal_name, birth_date, consent, first_name=None, last_name=None
+):
     require_didit(seller)
     if not consent:
         raise ValidationError("Consent is required to verify your identity details.")
+    if first_name is not None or last_name is not None:
+        if (
+            not isinstance(first_name, str)
+            or not isinstance(last_name, str)
+            or not first_name.strip()
+            or not last_name.strip()
+        ):
+            raise ValidationError("Enter your first name and last name (surname).")
+        first_name = " ".join(first_name.split())
+        last_name = " ".join(last_name.split())
+        legal_name = f"{first_name} {last_name}"
     if (
         not isinstance(legal_name, str)
         or len(legal_name.strip().split()) < 2
@@ -333,6 +422,25 @@ def submit_details(*, seller, cpf, legal_name, birth_date, consent):
         raise ValidationError(
             "Seller identity verification is available to adults aged 18 or older."
         )
+    if seller.country_code == "GH":
+        number = normalize_identity_number(cpf, country_code="GH")
+        digest = identity_digest(number, country_code="GH", identity_type="national_id")
+        # Ghana Card must never be persisted as a scan or printed into logs.
+        # Tier 1 collects only consented details; the Didit hosted journey
+        # performs the biometric check in Tier 2.
+        return _new_attempt(
+            seller, 1,
+            legal_name=legal_name.strip(),
+            first_name=first_name or "",
+            last_name=last_name or "",
+            birth_date=birth_date,
+            identity_country_code="GH",
+            identity_type="national_id",
+            identity_digest=digest,
+            identity_masked=mask_identity(number, country_code="GH"),
+            provider_result="Details received. Continue secure identity verification.",
+            automated_checks={"details_recorded": True},
+        )
     cpf = normalize_cpf(cpf)
     digest = identity_digest(cpf, country_code="BR", identity_type="cpf")
     if V.objects.filter(
@@ -343,6 +451,8 @@ def submit_details(*, seller, cpf, legal_name, birth_date, consent):
         seller,
         1,
         legal_name=legal_name.strip(),
+        first_name=first_name or "",
+        last_name=last_name or "",
         birth_date=birth_date,
         identity_country_code="BR",
         identity_type="cpf",
@@ -353,7 +463,12 @@ def submit_details(*, seller, cpf, legal_name, birth_date, consent):
     )
     try:
         data = DiditClient().check_details(
-            cpf=cpf, name=item.legal_name, birth_date=birth_date, attempt_id=item.id
+            cpf=cpf,
+            name=item.legal_name,
+            first_name=item.first_name,
+            last_name=item.last_name,
+            birth_date=birth_date,
+            attempt_id=item.id,
         )
     except DiditUnavailable:
         return _finish(
@@ -371,12 +486,23 @@ def submit_details(*, seller, cpf, legal_name, birth_date, consent):
         return _finish(
             item.id, status=V.Status.REVIEW, checks={"provider_response_valid": False}
         )
-    passed = (
-        details_passed(report)
-        and _identity_matches(report.get("screened_data"), item)
-        and data.get("vendor_data") == str(item.id)
-    )
-    if passed and settings.IS_PRODUCTION:
+    sandbox = _sandbox_mode()
+    if sandbox:
+        # Didit returns a static mock in Sandbox, not applicant-specific registry
+        # evidence. Only use its declared test outcome in isolated test databases.
+        # Keep live per-field identity/correlation checks separate and unchanged.
+        passed = (
+            _approved(report)
+            and report.get("match_type") == "full_match"
+            and not report.get("errors")
+        )
+    else:
+        passed = (
+            details_passed(report)
+            and _identity_matches(report.get("screened_data"), item)
+            and data.get("vendor_data") == str(item.id)
+        )
+    if passed and settings.IS_PRODUCTION and not sandbox:
         # The standalone response does not identify the application's mode.
         # Confirm it through the stored session before granting a live badge;
         # a sandbox key otherwise returns a synthetic full-match response.
@@ -405,9 +531,10 @@ def submit_details(*, seller, cpf, legal_name, birth_date, consent):
             else V.Status.REVIEW
         )
     )
-    return _finish(
-        item.id, status=status, checks={"details_match": passed}, reference=reference
-    )
+    checks = {"sandbox_mock_approved" if sandbox else "details_match": passed}
+    if sandbox:
+        checks["sandbox_standalone"] = True
+    return _finish(item.id, status=status, checks=checks, reference=reference)
 
 
 def start_payment_verification(*, seller, consent):
@@ -420,7 +547,13 @@ def start_payment_verification(*, seller, consent):
         seller=seller, tier=1, provider="didit", status=V.Status.VERIFIED
     ).first()
     if not tier1:
-        raise ValidationError("Complete Tier 1 seller details verification first.")
+        if seller.country_code == "GH":
+            tier1 = V.objects.filter(
+                seller=seller, tier=1, provider="didit",
+                status__in=[V.Status.PENDING, V.Status.REVIEW],
+            ).first()
+        if not tier1:
+            raise ValidationError("Complete Tier 1 seller details verification first.")
     if seller.payment_verified:
         raise ValidationError("Your payment identity has already been verified.")
     pending = V.objects.filter(
@@ -433,14 +566,20 @@ def start_payment_verification(*, seller, consent):
         seller,
         2,
         legal_name=tier1.legal_name,
+        first_name=tier1.first_name,
+        last_name=tier1.last_name,
         birth_date=tier1.birth_date,
-        identity_country_code="BR",
-        identity_type="cpf",
+        identity_country_code=tier1.identity_country_code,
+        identity_type=tier1.identity_type,
         identity_digest=tier1.identity_digest,
         identity_masked=tier1.identity_masked,
         cpf_masked=tier1.cpf_masked,
         cpf_digest=tier1.cpf_digest,
-        workflow_id=settings.DIDIT_TIER2_WORKFLOW_ID,
+        workflow_id=(
+            settings.DIDIT_GH_WORKFLOW_ID
+            if seller.country_code == "GH"
+            else settings.DIDIT_TIER2_WORKFLOW_ID
+        ),
     )
     try:
         data = DiditClient().create_session(item)
@@ -458,7 +597,7 @@ def start_payment_verification(*, seller, consent):
     return item
 
 
-def refresh(item):
+def refresh(item, *, for_admin=False):
     if item.provider != "didit" or not item.provider_reference:
         return item
     # Hold the row lock through retrieval so concurrent refreshes cannot apply
@@ -470,10 +609,29 @@ def refresh(item):
         item = V.objects.select_for_update().get(pk=item.pk)
         if item.automated_checks.get("tier1_revoked"):
             return item
+        if item.tier == 1 and item.automated_checks.get("sandbox_standalone"):
+            if not _sandbox_mode():
+                raise ValidationError(
+                    "This is a sandbox test result. Start a new verification in the current environment."
+                )
+            # Standalone sandbox request IDs are mock references, not saved
+            # hosted sessions. Retain the immediate response's checked outcome.
+            return item
+        if item.automated_checks.get("sandbox_hosted") and not _sandbox_mode():
+            raise ValidationError(
+                "This is a sandbox test result. Start a new verification in the current environment."
+            )
         try:
             decision = DiditClient().decision(item.provider_reference)
         except DiditUnavailable as exc:
-            raise ValidationError(str(exc)) from exc
+            if item.tier == 1 and _sandbox_mode() and exc.reason == "session_missing":
+                raise ValidationError(
+                    "Didit does not save sandbox seller-details checks as sessions (HTTP 404). "
+                    "Reset this dev test verification and submit it again to use the immediate test result."
+                    if for_admin
+                    else "This test verification cannot be refreshed. Contact support to reset it and try again."
+                ) from exc
+            raise ValidationError(exc.admin_message if for_admin else str(exc)) from exc
         if (
             decision.get("session_id") != item.provider_reference
             or decision.get("vendor_data") != str(item.pk)

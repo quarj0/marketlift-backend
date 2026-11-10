@@ -53,3 +53,53 @@ class PartialProfileUpdateTests(TestCase):
         self.assertIsNone(updated.phone)
         self.assertEqual(updated.email, original_email)
         self.assertEqual(updated.full_name, original_name)
+
+    def test_buyer_can_change_account_country_and_currency_to_ghana(self):
+        from accounts.services import get_account_settings
+        from marketlift.markets.service import invalidate_market_cache
+        from platform_settings.market_catalog import ensure_market_catalog
+        from platform_settings.models import Market
+
+        ensure_market_catalog()
+        Market.objects.filter(code="GH").update(is_enabled=True)
+        invalidate_market_cache()
+        try:
+            settings_row = get_account_settings(self.user)
+            self.assertEqual(settings_row.currency, "BRL")
+            update_profile(
+                user=self.user,
+                data={
+                    "country_code": "GH", "state": "",
+                    "state_code": "", "city": "", "district": "",
+                },
+            )
+            self.user.refresh_from_db()
+            settings_row.refresh_from_db()
+            self.assertEqual(self.user.country_code, "GH")
+            self.assertEqual(settings_row.currency, "GHS")
+            self.assertEqual(self.user.city, "")
+        finally:
+            invalidate_market_cache()
+
+    def test_country_switch_does_not_split_existing_seller_account(self):
+        from django.core.exceptions import ValidationError
+        from marketlift.markets.service import invalidate_market_cache
+        from platform_settings.market_catalog import ensure_market_catalog
+        from platform_settings.models import Market
+        from sellers.models import SellerProfile
+
+        ensure_market_catalog()
+        Market.objects.filter(code="GH").update(is_enabled=True)
+        invalidate_market_cache()
+        seller = SellerProfile.objects.create(
+            user=self.user, country_code="BR", display_name="Market Seller",
+        )
+        try:
+            with self.assertRaises(ValidationError):
+                update_profile(user=self.user, data={"country_code": "GH"})
+            self.user.refresh_from_db()
+            seller.refresh_from_db()
+            self.assertEqual(self.user.country_code, "BR")
+            self.assertEqual(seller.country_code, "BR")
+        finally:
+            invalidate_market_cache()

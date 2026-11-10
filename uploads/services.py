@@ -4,6 +4,7 @@ import mimetypes
 import uuid
 from copy import copy
 from datetime import timedelta
+from io import BytesIO
 from pathlib import Path
 
 from django.conf import settings
@@ -236,7 +237,14 @@ def store_proxy_upload(
         raise ValidationError(
             {"size": "Uploaded content is larger than the prepared upload."}
         )
-    info = backend.store(asset, stream, content_length=content_length)
+    # Bound the authenticated fallback before any storage adapter buffers or
+    # writes the body. A missing/incorrect Content-Length cannot bypass limits.
+    data = stream.read(asset.expected_size + 1)
+    if len(data) != asset.expected_size:
+        raise ValidationError(
+            {"size": "Uploaded file size does not match the prepared upload."}
+        )
+    info = backend.store(asset, BytesIO(data), content_length=len(data))
     if info.size != asset.expected_size:
         backend.delete(asset)
         raise ValidationError(

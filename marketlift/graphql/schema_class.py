@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import sentry_sdk
+
 from graphql import GraphQLError
 from strawberry.schema import Schema
 
@@ -16,4 +18,7 @@ class MarketliftSchema(Schema):
     def process_errors(self, errors, execution_context=None) -> None:
         unexpected = [error for error in errors if not _is_expected_error(error)]
         if unexpected:
+            for error in unexpected:
+                if error.original_error is not None:
+                    sentry_sdk.capture_exception(error.original_error)
             super().process_errors(unexpected, execution_context)

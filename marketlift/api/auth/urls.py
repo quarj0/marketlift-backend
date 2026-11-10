@@ -12,6 +12,8 @@ from .views import (
     AdminLoginVerifyView,
     CsrfView,
     LoginView,
+    AccountRecoveryRequestView,
+    AccountRecoveryConfirmView,
     LogoutView,
     PasswordResetRequestView,
     PasswordResetView,
@@ -34,6 +36,8 @@ urlpatterns = [
     path("csrf/", CsrfView.as_view(), name="auth-csrf"),
     path("session/", SessionView.as_view(), name="auth-session"),
     path("login/", LoginView.as_view(), name="auth-login"),
+    path("account-recovery/request/", AccountRecoveryRequestView.as_view(), name="account-recovery-request"),
+    path("account-recovery/confirm/", AccountRecoveryConfirmView.as_view(), name="account-recovery-confirm"),
     path("admin-login/", AdminLoginView.as_view(), name="auth-admin-login"),
     path(
         "admin-login/verify/",

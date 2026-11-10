@@ -74,6 +74,11 @@ type AdminAnalyticsType {
   health: MarketplaceHealthType!
 }
 
+type AdminCommerceSummaryType {
+  currencies: [CommerceCurrencySummaryType!]!
+  openDisputes: Int!
+}
+
 type AdminDashboardType {
   counts: DashboardCountsType!
   revenue: RevenueSummaryType!
@@ -90,6 +95,17 @@ type AdminInvitationType {
   revokedAt: DateTime
 }
 
+type AdminRecordPage {
+  totalCount: Int!
+  adminUsers: [AdminUserType!]!
+  adminSellers: [AdminSellerType!]!
+  adminListings: [ListingType!]!
+  reports: [ReportType!]!
+  moderationQueue: [ModerationCaseType!]!
+  supportTickets: [SupportTicketType!]!
+  auditEvents: [AuditEventType!]!
+}
+
 type AdminSellerType {
   id: ID!
   userId: ID!
@@ -103,6 +119,9 @@ type AdminSellerType {
   suspendedAt: DateTime
   suspensionReason: String
   listingCount: Int!
+  ownerName: String!
+  location: LocationType
+  planName: String
 }
 
 type AdminUserType {
@@ -143,8 +162,10 @@ input CategoryAdminInput {
   name: String!
   slug: String = null
   icon: String = null
+  imageUploadId: ID = null
+  removeImage: Boolean! = false
   description: String = null
-  parentId: String = null
+  parentId: String
   active: Boolean! = true
   sortOrder: Int! = 0
   pricingMode: String! = "required"
@@ -152,11 +173,34 @@ input CategoryAdminInput {
   pricingPlaceholder: String = null
   conditionEnabled: Boolean! = true
   conditionRequired: Boolean! = true
+  conditionOptions: [String!] = null
+}
+
+type CategoryCatalogImportPayload {
+  rows: Int!
+  fieldsCreated: Int!
+  fieldsUpdated: Int!
+  optionsCreated: Int!
+  optionsUpdated: Int!
+  optionsDeactivated: Int!
+  dependenciesCreated: Int!
+  schemaVersion: Int!
+}
+
+type CategoryCommercePolicyType {
+  categoryId: String!
+  mode: String!
+  requiresVerifiedSeller: Boolean!
+  maxCheckoutValueCents: Int
+  shippingAllowed: Boolean!
+  localDeliveryAllowed: Boolean!
+  pickupAllowed: Boolean!
 }
 
 type CategoryConditionType {
   enabled: Boolean!
   required: Boolean!
+  options: [String!]!
 }
 
 input CategoryFieldAdminInput {
@@ -166,8 +210,11 @@ input CategoryFieldAdminInput {
   required: Boolean! = false
   filterable: Boolean! = false
   allowCustomValue: Boolean! = false
+  dependsOn: String = null
+  lazyOptions: Boolean! = false
   placeholder: String = null
   helpText: String = null
+  uiGroup: String = null
   unit: String = null
   min: Float = null
   max: Float = null
@@ -183,8 +230,12 @@ type CategoryFieldDefinitionType {
   required: Boolean!
   filterable: Boolean!
   allowCustomValue: Boolean!
+  dependsOn: String
+  lazyOptions: Boolean!
+  optionCount: Int!
   placeholder: String
   helpText: String
+  uiGroup: String
   unit: String
   min: Float
   max: Float
@@ -213,20 +264,61 @@ type CategorySummaryType {
   id: String!
   name: String!
   icon: String!
+  imageUrl: String
   active: Boolean!
+  minimumImages: Int
+  searchKeywords: [String!]!
+  subcategories: [CategorySummaryType!]!
 }
 
 type CategoryType {
   id: String!
+  parentId: String
   name: String!
   icon: String!
+  imageUrl: String
   active: Boolean!
+  minimumImages: Int
+  searchKeywords: [String!]!
   schemaVersion: Int!
   description: String!
   pricing: CategoryPricingType!
   condition: CategoryConditionType!
   fields: [CategoryFieldDefinitionType!]!
   subcategories: [CategorySummaryType!]!
+}
+
+type CheckoutPayload {
+  order: OrderType!
+  payment: CommercePaymentType!
+}
+
+type CheckoutQuoteType {
+  listingId: ID!
+  fulfillmentMethod: String!
+  quantity: Int!
+  subtotalCents: Int!
+  shippingAmountCents: Int!
+  totalCents: Int!
+  currency: String!
+}
+
+type CommerceCurrencySummaryType {
+  currency: String!
+  grossCents: Int!
+  marketplaceFeeCents: Int!
+  heldSellerFundsCents: Int!
+}
+
+type CommercePaymentType {
+  id: ID!
+  method: String!
+  status: String!
+  amountCents: Int!
+  provider: String!
+  providerStatus: String
+  checkoutData: JSON!
+  paidAt: DateTime
 }
 
 type ConversationListingType {
@@ -237,6 +329,11 @@ type ConversationListingType {
   primaryImage: String
   status: String
   deleted: Boolean!
+  countryCode: String!
+  state: String!
+  stateCode: String!
+  city: String!
+  district: String!
 }
 
 type ConversationType {
@@ -256,6 +353,8 @@ type ConversationUserType {
   avatarUrl: String
   verifiedSeller: Boolean!
   isSeller: Boolean!
+  phone: String
+  online: Boolean!
 }
 
 input CreateReviewInput {
@@ -308,10 +407,50 @@ type DeleteCategoryPayload {
   affectedListings: Int!
 }
 
+type DeliveryRiderAdminType {
+  id: ID!
+  userId: ID!
+  name: String!
+  email: String!
+  active: Boolean!
+}
+
+type DeliveryRiderSummaryType {
+  id: ID!
+  userId: ID!
+  name: String!
+  active: Boolean!
+}
+
+type DisputeType {
+  id: ID!
+  orderId: ID!
+  reason: String!
+  description: String!
+  status: String!
+  createdAt: DateTime!
+}
+
 """
 The `JSON` scalar type represents JSON values as specified by [ECMA-404](https://ecma-international.org/wp-content/uploads/ECMA-404_2nd_edition_december_2017.pdf).
 """
 scalar JSON @specifiedBy(url: "https://ecma-international.org/wp-content/uploads/ECMA-404_2nd_edition_december_2017.pdf")
+
+type ListingCommerceType {
+  mode: String!
+  checkoutEnabled: Boolean!
+  sellerCheckoutEnabled: Boolean!
+  inspectionAllowed: Boolean!
+  stockQuantity: Int!
+  fulfillmentMethods: [String!]!
+  reasons: [String!]!
+  requiresVerifiedSeller: Boolean!
+  maxCheckoutValueCents: Int
+  packageWeightGrams: Int
+  packageLengthCm: Int
+  packageWidthCm: Int
+  packageHeightCm: Int
+}
 
 type ListingConnectionType {
   items: [ListingType!]!
@@ -359,6 +498,8 @@ input ListingInput {
   attributes: JSON = null
   imageUrls: [String!] = null
   imageUploadIds: [ID!] = null
+  videoUploadId: ID = null
+  removeVideo: Boolean! = false
 }
 
 type ListingPageInfoType {
@@ -388,6 +529,7 @@ type ListingType {
   condition: String
   location: LocationType!
   images: [String!]!
+  videoUrl: String
   seller: SellerType!
   createdAt: DateTime!
   expiresAt: DateTime
@@ -401,6 +543,7 @@ type ListingType {
   inquiries: Int!
   sellerDeletedAt: DateTime
   distanceKm: Float
+  reportCount: Int
 }
 
 type LocationType {
@@ -510,10 +653,12 @@ type Mutation {
   updateCategory(categoryId: String!, input: CategoryAdminInput!): CategoryType!
   createCategoryField(categoryId: String!, input: CategoryFieldAdminInput!): CategoryFieldDefinitionType!
   updateCategoryField(categoryId: String!, fieldId: String!, input: CategoryFieldAdminInput!): CategoryFieldDefinitionType!
+  importCategoryCatalogCsv(categoryId: String!, csvText: String!, replaceCurrent: Boolean! = true): CategoryCatalogImportPayload!
   deleteCategoryField(categoryId: String!, fieldId: String!): DeleteCategoryFieldPayload!
   setCategoryActive(categoryId: String!, active: Boolean!): CategoryType!
   deleteCategory(categoryId: String!): DeleteCategoryPayload!
   createListing(input: ListingInput!): ListingType!
+  createAndPublishListing(input: ListingInput!): ListingType!
   updateListing(listingId: ID!, input: ListingInput!): ListingType!
   publishListing(listingId: ID!): ListingType!
   pauseListing(listingId: ID!): ListingType!
@@ -521,15 +666,36 @@ type Mutation {
   deleteMyListing(listingId: ID!, reason: String! = ""): Boolean!
   saveListing(listingId: ID!): Boolean!
   unsaveListing(listingId: ID!): Boolean!
-  recordListingView(listingId: ID!): Boolean!
+  recordListingView(listingId: ID!): Int!
   cancelMySubscription(atPeriodEnd: Boolean! = true): SellerSubscriptionType!
+  resumeMySubscription: SellerSubscriptionType!
+  createSellerBillingPortal(planId: String = null, billingCycle: String = null): String!
   createSellerPlan(name: String!, monthlyPrice: Float!, listingLimit: Int!, promotionCredits: Int!, code: String! = "", yearlyPrice: Float! = 0, visibilityWeight: Float! = 1, recommended: Boolean! = false, features: [String!] = null, active: Boolean! = true): SellerPlanType!
   updateSellerPlan(id: String!, name: String!, monthlyPrice: Float!, yearlyPrice: Float!, listingLimit: Int!, promotionCredits: Int!, visibilityWeight: Float!, recommended: Boolean!, features: [String!]!, active: Boolean! = true): SellerPlanType!
   activatePromotionWithPlanCredit(listingId: ID!, promotionId: String!): ListingPromotionType!
-  createSubscriptionPayment(planId: String!, billingCycle: String!, method: String!, idempotencyKey: String!, payer: PaymentPayerInput = null, card: CardPaymentInput = null): PaymentType!
+  createSubscriptionPayment(planId: String!, billingCycle: String!, method: String!, idempotencyKey: String!, autoRenewConsent: Boolean! = false, payer: PaymentPayerInput = null, card: CardPaymentInput = null): PaymentType!
   createPromotionPayment(listingId: ID!, promotionId: String!, method: String!, idempotencyKey: String!, payer: PaymentPayerInput = null, card: CardPaymentInput = null): PaymentType!
+  cancelPendingPlanPayment(id: ID!): PaymentType!
   refreshPayment(id: ID!): PaymentType!
+  configureListingCommerce(listingId: ID!, checkoutEnabled: Boolean!, stockQuantity: Int! = 1, shippingEnabled: Boolean! = false, localDeliveryEnabled: Boolean! = false, pickupEnabled: Boolean! = true, packageWeightGrams: Int = null, packageLengthCm: Int = null, packageWidthCm: Int = null, packageHeightCm: Int = null): Boolean!
+  activateSellerPayments(recipient: JSON!, payoutMethod: String!): SellerPaymentAccountType!
+  createCommerceCheckout(listingId: ID!, fulfillmentMethod: String!, paymentMethod: String!, customerDocument: String!, customerPhone: String!, idempotencyKey: String!, quantity: Int! = 1, shippingAddress: JSON = null, cardId: String = null): CheckoutPayload!
+  markCommerceOrderProcessing(orderId: ID!): OrderType!
+  markCommerceOrderShipped(orderId: ID!, carrier: String! = "", trackingCode: String! = ""): OrderType!
+  confirmCommerceOrderReceived(orderId: ID!): OrderType!
+  openCommerceDispute(orderId: ID!, reason: String!, description: String! = ""): DisputeType!
+  withdrawSellerBalance: PayoutPayload!
+  setCategoryCommercePolicy(categoryId: String!, mode: String!, requiresVerifiedSeller: Boolean! = true, maxCheckoutValueCents: Int = null, shippingAllowed: Boolean! = false, localDeliveryAllowed: Boolean! = false, pickupAllowed: Boolean! = true): CategoryCommercePolicyType!
+  resolveCommerceDispute(disputeId: ID!, resolution: String!): DisputeType!
+  setDeliveryRider(email: String!, active: Boolean! = true): DeliveryRiderAdminType!
+  assignCommerceDeliveryRider(orderId: ID!, riderId: ID!): OrderType!
+  startCommerceDelivery(orderId: ID!): OrderType!
+  confirmCommerceRiderDeliveryPin(orderId: ID!, deliveryPin: String!): OrderType!
+  adminOverrideCommerceDelivery(orderId: ID!, reason: String!): OrderType!
   submitSellerVerification(input: VerificationSubmissionInput!): VerificationType!
+  startPaymentIdentityVerification(consent: Boolean!): VerificationType!
+  refreshSellerVerification(id: ID!): VerificationType!
+  refreshDiditVerification(id: ID!): VerificationType!
   moveVerificationToReview(id: ID!, note: String! = ""): VerificationType!
   approveVerification(id: ID!, note: String! = ""): VerificationType!
   rejectVerification(id: ID!, note: String!): VerificationType!
@@ -544,6 +710,8 @@ type Mutation {
   saveReportNote(reportId: ID!, note: String!): ReportType!
   markNotificationRead(notificationId: ID!): Boolean!
   markAllNotificationsRead: Int!
+  registerWebPushSubscription(endpoint: String!, p256dh: String!, auth: String!): Boolean!
+  unregisterWebPushSubscription(endpoint: String!): Boolean!
   startConversation(listingId: ID!): ConversationType!
   sendMessage(input: SendMessageInput!): MessageType!
   markConversationRead(conversationId: ID!): Boolean!
@@ -576,6 +744,34 @@ type NotificationType {
   read: Boolean!
   href: String
   data: JSON!
+}
+
+type OrderType {
+  id: ID!
+  reference: String!
+  buyerId: ID!
+  sellerId: ID!
+  listingId: ID!
+  status: String!
+  fulfillmentMethod: String!
+  quantity: Int!
+  unitPriceCents: Int!
+  subtotalCents: Int!
+  shippingAmountCents: Int!
+  marketplaceFeeCents: Int!
+  sellerProceedsCents: Int!
+  totalCents: Int!
+  currency: String!
+  shippingAddress: JSON!
+  listingSnapshot: JSON!
+  payment: CommercePaymentType
+  shipment: ShipmentType
+  settlement: SettlementType
+  createdAt: DateTime!
+  paidAt: DateTime
+  shippedAt: DateTime
+  deliveredAt: DateTime
+  completedAt: DateTime
 }
 
 type PaymentCurrencySummaryType {
@@ -633,6 +829,12 @@ type PaymentType {
   refundedAt: DateTime
 }
 
+type PayoutPayload {
+  transferId: String!
+  amountCents: Int!
+  status: String!
+}
+
 input PlatformConfigurationInput {
   marketplaceName: String = null
   supportEmail: String = null
@@ -642,6 +844,7 @@ input PlatformConfigurationInput {
   automatedListingFlagging: Boolean = null
   sellerVerificationRequired: Boolean = null
   defaultListingDurationDays: Int = null
+  minListingImages: Int = null
   maxListingImages: Int = null
   highRiskThreshold: Int = null
   adminEmailOperationalAlerts: Boolean = null
@@ -659,6 +862,7 @@ type PlatformConfigurationType {
   automatedListingFlagging: Boolean!
   sellerVerificationRequired: Boolean!
   defaultListingDurationDays: Int!
+  minListingImages: Int!
   maxListingImages: Int!
   highRiskThreshold: Int!
   adminEmailOperationalAlerts: Boolean!
@@ -705,6 +909,7 @@ type PromotionOptionType {
 }
 
 type Query {
+  adminRecordPage(area: String!, q: String! = "", status: String! = "", limit: Int! = 25, offset: Int! = 0, recordId: String = null): AdminRecordPage!
   health: String!
   me: AccountUserType!
   myAccountSettings: AccountSettingsType!
@@ -713,9 +918,10 @@ type Query {
   adminUser(id: ID!): AdminUserType
   adminStaff(limit: Int! = 100): [AdminUserType!]!
   adminInvitations(includeInactive: Boolean! = false, limit: Int! = 100): [AdminInvitationType!]!
+  mySellerProfile: SellerType!
   seller(id: ID!): SellerType
   sellers(search: String = null, verifiedOnly: Boolean! = false, limit: Int! = 50, offset: Int! = 0): [SellerType!]!
-  verifiedSellers(limit: Int! = 20): [SellerType!]!
+  verifiedSellers(limit: Int! = 20, countryCode: String = null): [SellerType!]!
   myFollowedSellers(limit: Int! = 100): [SellerType!]!
   mySellerSettings: SellerSettingsType!
   mySellingDashboard: SellingDashboardType!
@@ -723,12 +929,14 @@ type Query {
   adminSeller(id: ID!): AdminSellerType
   categories(activeOnly: Boolean! = true): [CategoryType!]!
   category(id: String!): CategoryType
+  categoryFieldOptions(categoryId: String!, fieldId: String!, parentValue: String = null, search: String = null, limit: Int! = 100): [CategoryFieldOptionType!]!
   adminCategories: [CategoryType!]!
+  adminCategory(id: String!): CategoryType
   listings(filters: ListingFilterInput = null, limit: Int! = 50, offset: Int! = 0): [ListingType!]!
   listingSearch(filters: ListingFilterInput = null, first: Int! = 24, after: String = null): ListingConnectionType!
   listing(id: String!): ListingType
-  featuredListings(limit: Int! = 8): [ListingType!]!
-  recentListings(limit: Int! = 12): [ListingType!]!
+  featuredListings(limit: Int! = 8, countryCode: String = null): [ListingType!]!
+  recentListings(limit: Int! = 12, countryCode: String = null): [ListingType!]!
   nearbyListings(latitude: Float!, longitude: Float!, radiusKm: Float! = 10, limit: Int! = 12): [ListingType!]!
   similarListings(listingId: String!, limit: Int! = 8): [ListingType!]!
   myListings: [ListingType!]!
@@ -748,6 +956,21 @@ type Query {
   adminPayment(id: ID!): PaymentType
   adminPayments(search: String = null, status: String = null, purpose: String = null, method: String = null, limit: Int! = 50, offset: Int! = 0): [PaymentType!]!
   paymentSummary: PaymentSummaryType!
+  listingCommerce(listingId: String!): ListingCommerceType!
+  commerceCheckoutQuote(listingId: String!, fulfillmentMethod: String!, quantity: Int! = 1): CheckoutQuoteType!
+  categoryCommercePolicy(categoryId: String!): CategoryCommercePolicyType!
+  myOrders(limit: Int! = 50, offset: Int! = 0): [OrderType!]!
+  myOrder(orderId: ID!): OrderType!
+  mySellerOrders(limit: Int! = 100, offset: Int! = 0): [OrderType!]!
+  mySellerWallet: SellerWalletType!
+  mySellerPaymentAccount: SellerPaymentAccountType
+  myDeliveryRider: DeliveryRiderSummaryType
+  myDeliveryOrders(limit: Int! = 50, offset: Int! = 0): [OrderType!]!
+  adminDeliveryRiders: [DeliveryRiderAdminType!]!
+  adminCommerceSummary: AdminCommerceSummaryType!
+  adminCommerceOrders(status: String = null, limit: Int! = 100, offset: Int! = 0): [OrderType!]!
+  adminCommerceDisputes(status: String = null, limit: Int! = 100, offset: Int! = 0): [DisputeType!]!
+  sellerVerificationOverview: SellerVerificationOverview!
   mySellerVerification: VerificationType
   verifications(search: String = null, status: String = null, riskLevel: String = null, limit: Int! = 50, offset: Int! = 0): [VerificationType!]!
   verification(id: ID!): VerificationType
@@ -758,19 +981,20 @@ type Query {
   report(id: String!): ReportType
   notifications(unreadOnly: Boolean! = false, limit: Int! = 50, offset: Int! = 0): [NotificationType!]!
   unreadNotificationCount: Int!
+  webPushPublicKey: String!
   auditEvents(action: String = null, targetType: String = null, limit: Int! = 100, offset: Int! = 0): [AuditEventType!]!
-  myConversations(includeArchived: Boolean! = false): [ConversationType!]!
+  myConversations(includeArchived: Boolean! = false, limit: Int! = 50, offset: Int! = 0): [ConversationType!]!
   conversation(id: ID!): ConversationType!
-  messages(conversationId: ID!, before: DateTime = null, limit: Int! = 50): [MessageType!]!
+  messages(conversationId: ID!, before: DateTime = null, beforeId: ID = null, limit: Int! = 50): [MessageType!]!
   unreadMessageCount: Int!
   sellerReviews(sellerId: ID!, limit: Int! = 20, offset: Int! = 0): [ReviewType!]!
   sellerReputation(sellerId: ID!): SellerReputationType
   myReviews: [ReviewType!]!
   mySellerReviews: [ReviewType!]!
   mySavedSearches: [SavedSearchType!]!
-  mySupportTickets: [SupportTicketType!]!
-  supportTickets(status: String = null, limit: Int! = 100): [SupportTicketType!]!
-  supportTicket(id: ID!): SupportTicketType
+  mySupportTickets(limit: Int! = 50, offset: Int! = 0): [SupportTicketType!]!
+  supportTickets(status: String = null, limit: Int! = 100, offset: Int! = 0): [SupportTicketType!]!
+  supportTicket(id: ID!, messageOffset: Int! = 0, messageLimit: Int! = 50): SupportTicketType
   platformConfiguration: PlatformConfigurationType!
   adminProductionReadiness: ProductionReadinessType!
   adminMarkets: [MarketType!]!
@@ -869,6 +1093,16 @@ type SellerDashboardPlanType {
   limit: Int!
 }
 
+type SellerPaymentAccountType {
+  provider: String!
+  recipientId: String
+  status: String!
+  payoutMethod: String
+  payoutDestinationMasked: String
+  payoutsEnabled: Boolean!
+  kycUrl: String
+}
+
 type SellerPlanMarketPriceType {
   marketCode: String!
   currency: String!
@@ -898,6 +1132,20 @@ type SellerPlanType {
 input SellerProfileInput {
   displayName: String = null
   sellerType: String = null
+  storeAddress: String = null
+  opensAt: String = null
+  closesAt: String = null
+  publicPhone: String = null
+  publicLocation: SellerPublicLocationInput = null
+  bio: String = null
+  showPhone: Boolean = null
+}
+
+input SellerPublicLocationInput {
+  state: String! = ""
+  stateCode: String! = ""
+  city: String! = ""
+  district: String! = ""
 }
 
 type SellerReputationType {
@@ -940,6 +1188,8 @@ type SellerSubscriptionType {
   currentPeriodEnd: DateTime
   cancelAtPeriodEnd: Boolean!
   promotionCreditsRemaining: Int!
+  autoRenew: Boolean!
+  providerStatus: String!
 }
 
 type SellerType {
@@ -950,6 +1200,9 @@ type SellerType {
   verified: Boolean!
   sellerType: String!
   countryCode: String!
+  storeAddress: String
+  opensAt: String
+  closesAt: String
   isSuspended: Boolean!
   rating: Float!
   reviews: Int!
@@ -960,6 +1213,23 @@ type SellerType {
   isFollowed: Boolean!
   memberSince: DateTime!
   location: LocationType!
+  bio: String
+}
+
+type SellerVerificationOverview {
+  tier1: VerificationType
+  tier2: VerificationType
+  detailsAvailable: Boolean!
+  paymentsAvailable: Boolean!
+  paymentIdentityVerified: Boolean!
+}
+
+type SellerWalletType {
+  pendingCents: Int!
+  availableCents: Int!
+  payoutRequestedCents: Int!
+  paidOutCents: Int!
+  currency: String!
 }
 
 type SellingDashboardType {
@@ -976,6 +1246,25 @@ input SendMessageInput {
   conversationId: ID!
   text: String = null
   uploadId: ID = null
+}
+
+type SettlementType {
+  status: String!
+  amountCents: Int!
+  releaseAfter: DateTime
+  payoutRequestedAt: DateTime
+  paidAt: DateTime
+}
+
+type ShipmentType {
+  status: String!
+  carrier: String
+  trackingCode: String
+  deliveredAt: DateTime
+  assignedAt: DateTime
+  confirmationSource: String
+  deliveryPin: String
+  rider: DeliveryRiderSummaryType
 }
 
 type SupportMessageType {
@@ -1000,6 +1289,7 @@ type SupportTicketType {
   updatedAt: DateTime!
   createdAt: DateTime!
   messages: [SupportMessageType!]!
+  messagesHasMore: Boolean!
 }
 
 type TimeSeriesPointType {
@@ -1017,6 +1307,7 @@ type VerificationQueueSummaryType {
 input VerificationSubmissionInput {
   legalName: String!
   birthDate: Date!
+  consent: Boolean! = false
   identityNumber: String = null
   identityType: String = null
   countryCode: String = null
@@ -1029,6 +1320,9 @@ input VerificationSubmissionInput {
 
 type VerificationType {
   id: ID!
+  tier: Int!
+  verificationUrl: String
+  consentedAt: DateTime
   sellerId: ID!
   sellerName: String!
   identityCountryCode: String!

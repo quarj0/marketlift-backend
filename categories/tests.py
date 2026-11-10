@@ -199,7 +199,8 @@ class CategoryAdminMutationHierarchyTests(TestCase):
             password="test-password",
             full_name="Category Admin",
         )
-        self.client.force_login(self.admin)
+        from marketlift.admin_test_helpers import enable_admin_client_session
+        enable_admin_client_session(self.client, self.admin)
         self.parent = Category.objects.create(
             slug="animals-test",
             name="Animals Test",
@@ -224,6 +225,7 @@ class CategoryAdminMutationHierarchyTests(TestCase):
                 }
             ),
             content_type="application/json",
+            HTTP_X_MARKETLIFT_SURFACE="admin",
         )
 
     def test_edit_without_parent_preserves_subcategory_hierarchy(self):

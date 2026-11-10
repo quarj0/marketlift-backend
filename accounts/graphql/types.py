@@ -90,6 +90,7 @@ class AdminUserType:
     active: bool
     staff: bool
     suspended: bool
+    deactivated: bool
     joined_at: datetime
     location: LocationType
     seller_id: strawberry.ID | None

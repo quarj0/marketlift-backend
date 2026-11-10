@@ -530,3 +530,125 @@ class S3CompatibleStorageBackendTests(SimpleTestCase):
             url,
             "https://assets.example.com/seller%20avatars/user%20one/avatar.jpg",
         )
+
+
+@override_settings(
+    ALLOWED_HOSTS=["testserver"],
+    MARKETLIFT_STORAGE_BACKENDS={
+        "default": "uploads.storage.s3.S3CompatibleStorageBackend"
+    },
+    MARKETLIFT_UPLOAD_STAGING_ALIAS="default",
+    MARKETLIFT_STORAGE_BUCKETS={"default": "test-staging"},
+    MARKETLIFT_S3_ENDPOINT_URL="https://storage.example.invalid",
+    MARKETLIFT_S3_ACCESS_KEY_ID="test-access",
+    MARKETLIFT_S3_SECRET_ACCESS_KEY="test-secret",
+)
+class S3UploadFallbackTests(TestCase):
+    def setUp(self):
+        from django.test import Client
+        from uploads.storage import get_storage_backend
+
+        get_storage_backend.cache_clear()
+        self.addCleanup(get_storage_backend.cache_clear)
+
+        self.user = User.objects.create_user(email="fallback@example.invalid")
+        self.http = Client(enforce_csrf_checks=True)
+        self.http.force_login(self.user)
+        self.csrf = self.http.get("/api/v1/auth/csrf/").json()["csrfToken"]
+        self.payload = jpeg_bytes()
+        response = self.http.post(
+            "/api/v1/uploads/prepare/",
+            data=json.dumps(
+                {
+                    "purpose": "listing_image",
+                    "name": "test.jpg",
+                    "mimeType": "image/jpeg",
+                    "size": len(self.payload),
+                }
+            ),
+            content_type="application/json",
+            HTTP_X_CSRFTOKEN=self.csrf,
+        )
+        self.assertEqual(response.status_code, 201)
+        self.prepared = response.json()
+        self.url = self.prepared["fallbackUrl"]
+
+    @patch("uploads.storage.s3.httpx.request")
+    def test_unreachable_browser_target_can_upload_through_authenticated_api(
+        self, request
+    ):
+        import httpx
+
+        request.return_value = httpx.Response(200)
+        self.assertTrue(
+            self.prepared["target"]["url"].startswith(
+                "https://storage.example.invalid/"
+            )
+        )
+        response = self.http.put(
+            self.url,
+            self.payload,
+            content_type="image/jpeg",
+            HTTP_X_CSRFTOKEN=self.csrf,
+        )
+        self.assertEqual(response.status_code, 204)
+        request.assert_called_once()
+        self.assertEqual(request.call_args.args[0], "PUT")
+        self.assertEqual(request.call_args.kwargs["content"], self.payload)
+        self.assertIn("authorization", request.call_args.kwargs["headers"])
+        asset = UploadAsset.objects.get(pk=self.prepared["upload"]["id"])
+        self.assertEqual(asset.actual_size, len(self.payload))
+        self.assertEqual(asset.status, UploadAsset.Status.PREPARED)
+
+    @patch("uploads.storage.s3.httpx.request")
+    def test_fallback_requires_csrf_and_ownership(self, request):
+        self.assertEqual(
+            self.http.put(
+                self.url, self.payload, content_type="image/jpeg"
+            ).status_code,
+            403,
+        )
+        other = User.objects.create_user(email="other-fallback@example.invalid")
+        self.http.force_login(other)
+        csrf = self.http.get("/api/v1/auth/csrf/").json()["csrfToken"]
+        self.assertEqual(
+            self.http.put(
+                self.url, self.payload, content_type="image/jpeg", HTTP_X_CSRFTOKEN=csrf
+            ).status_code,
+            403,
+        )
+        self.http.logout()
+        self.assertEqual(
+            self.http.put(
+                self.url, self.payload, content_type="image/jpeg"
+            ).status_code,
+            401,
+        )
+        request.assert_not_called()
+
+    @patch("uploads.storage.s3.httpx.request")
+    def test_fallback_rejects_wrong_type_and_wrong_size_before_storage(self, request):
+        for body, mime in [
+            (self.payload, "image/png"),
+            (self.payload + b"extra", "image/jpeg"),
+            (b"short", "image/jpeg"),
+        ]:
+            with self.subTest(mime=mime, size=len(body)):
+                response = self.http.put(
+                    self.url, body, content_type=mime, HTTP_X_CSRFTOKEN=self.csrf
+                )
+                self.assertEqual(response.status_code, 400)
+        request.assert_not_called()
+
+    @patch("uploads.services.get_storage_backend")
+    def test_missing_length_cannot_cause_unbounded_reads(self, backend):
+        from django.core.exceptions import ValidationError
+
+        asset = UploadAsset.objects.get(pk=self.prepared["upload"]["id"])
+        stream = io.BytesIO(self.payload + b"extra")
+        with self.assertRaises(ValidationError):
+            store_proxy_upload(
+                asset=asset, user=self.user, stream=stream, content_type="image/jpeg"
+            )
+        self.assertEqual(stream.tell(), asset.expected_size + 1)
+        backend.return_value.store.assert_not_called()

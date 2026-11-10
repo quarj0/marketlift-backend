@@ -85,8 +85,8 @@ EXPOSE 8000
 HEALTHCHECK \
     --interval=15s \
     --timeout=3s \
-    --start-period=30s \
-    --retries=4 \
-    CMD python -c "import socket; s = socket.create_connection(('127.0.0.1', 8000), 2); s.close()"
+    --start-period=90s \
+    --retries=6 \
+    CMD python -c "import os, socket; s = socket.create_connection(('127.0.0.1', int(os.environ.get('PORT') or '8000')), 2); s.close()"
 
 CMD ["sh", "scripts/start_web.sh"]
