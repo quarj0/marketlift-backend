@@ -243,11 +243,6 @@ def reconcile_stale_checkouts(*, limit: int = 40) -> dict:
                 "status", flat=True
             ).first()
             result = reconcile_pending_checkout(order_id)
-            # Rotate unresolved checkouts rather than letting the oldest
-            # provider-pending rows starve every newer order forever.
-            CommercePayment.objects.filter(
-                order_id=order_id, status=CommercePayment.Status.PENDING,
-            ).update(updated_at=timezone.now())
             counts["checked"] += 1
             after = Order.objects.filter(pk=order_id).values_list(
                 "status", flat=True
@@ -267,4 +262,11 @@ def reconcile_stale_checkouts(*, limit: int = 40) -> dict:
                 order_id, type(exc).__name__,
             )
             counts["uncertain"] += 1
+        finally:
+            # Rotate every attempted pending checkout, including failures.
+            # Otherwise persistent upstream errors at the front of the
+            # bounded sweep starve newer paid orders indefinitely.
+            CommercePayment.objects.filter(
+                order_id=order_id, status=CommercePayment.Status.PENDING,
+            ).update(updated_at=timezone.now())
     return counts
