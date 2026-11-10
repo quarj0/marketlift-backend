@@ -121,7 +121,7 @@ class GhanaCommerceTests(TestCase):
         ]
         with self.assertRaises(CommerceProviderError):
             self.checkout(key="retryable-gh-init")
-        payment = CommercePayment.objects.get(idempotency_key__endswith="retryable-gh-init")
+        payment = CommercePayment.objects.get(order__buyer=self.buyer)
         order = payment.order
         self.assertEqual(payment.provider_status, "initialization_uncertain")
         self.assertEqual(ListingCommerceSettings.objects.get(listing=self.listing).stock_quantity, 2)
@@ -154,7 +154,7 @@ class GhanaCommerceTests(TestCase):
         api.initialize_checkout.side_effect = CommerceProviderError("timeout", retryable=True)
         with self.assertRaises(CommerceProviderError):
             self.checkout(key="ambiguous-gh-init")
-        payment = CommercePayment.objects.get(idempotency_key__endswith="ambiguous-gh-init")
+        payment = CommercePayment.objects.get(order__buyer=self.buyer)
         CommercePayment.objects.filter(pk=payment.pk).update(
             updated_at=timezone.now() - timedelta(minutes=2)
         )
@@ -177,7 +177,7 @@ class GhanaCommerceTests(TestCase):
         api.initialize_checkout.side_effect = CommerceProviderError("timeout", retryable=True)
         with self.assertRaises(CommerceProviderError):
             self.checkout(key="completed-gh-init")
-        payment = CommercePayment.objects.get(idempotency_key__endswith="completed-gh-init")
+        payment = CommercePayment.objects.get(order__buyer=self.buyer)
         api.verify_checkout.return_value = {
             "reference": payment.order.reference, "currency": "GHS",
             "amount": payment.amount_cents, "status": "success",
@@ -195,7 +195,7 @@ class GhanaCommerceTests(TestCase):
         api.initialize_checkout.side_effect = CommerceProviderError("timeout", retryable=True)
         with self.assertRaises(CommerceProviderError):
             self.checkout(key="inflight-gh-init")
-        payment = CommercePayment.objects.get(idempotency_key__endswith="inflight-gh-init")
+        payment = CommercePayment.objects.get(order__buyer=self.buyer)
         payment.provider_status = "initializing"
         payment.save(update_fields=("provider_status", "updated_at"))
         with self.assertRaises(CommerceProviderError) as raised:
