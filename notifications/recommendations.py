@@ -105,6 +105,9 @@ def generate_due_recommendations(*, batch_size=100, now=None):
             has_recent=Exists(RecentlyViewedListing.objects.filter(user_id=OuterRef("pk"))),
         )
         .filter(Q(has_saved=True) | Q(has_recent=True))
+        # Respect opt-outs before the bounded batch is selected. Accounts
+        # without a settings row use the default opted-in preference.
+        .filter(Q(settings__email_recommendations=True) | Q(settings__isnull=True))
         .filter(
             Q(settings__recommendations_checked_at__isnull=True)
             | Q(settings__recommendations_checked_at__lte=now - RECOMMENDATION_INTERVAL)
