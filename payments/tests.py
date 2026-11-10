@@ -191,6 +191,41 @@ class PaymentTests(TestCase):
             self.assertEqual(Payment.objects.filter(idempotency_key=key).count(), 1)
             self.assertEqual(send.call_count, 2)
 
+    def test_stripe_promotion_timeout_preserves_attempt_and_reuses_reference(self):
+        market = Market.objects.get(code=self.seller.country_code)
+        market.payment_provider = "stripe"
+        market.payment_methods = ["card"]
+        market.save(update_fields=("payment_provider", "payment_methods", "updated_at"))
+        invalidate_market_cache()
+        from .providers.base import PaymentProviderError
+
+        key = str(uuid.uuid4())
+        provider = Mock()
+        provider.name = "stripe"
+        provider.create_order.side_effect = PaymentProviderError("provider timeout")
+        with patch("payments.services.get_payment_provider", return_value=provider):
+            with self.assertRaises(ValidationError):
+                create_promotion_payment(
+                    seller=self.seller, listing=self.listing, product=self.product,
+                    method="card", idempotency_key=key,
+                )
+            first = Payment.objects.get(idempotency_key=key)
+            original_id, original_ref = first.pk, first.reference
+            self.assertEqual(first.status, Payment.Status.PENDING)
+            with self.assertRaises(ValidationError):
+                create_promotion_payment(
+                    seller=self.seller, listing=self.listing, product=self.product,
+                    method="card", idempotency_key=key,
+                )
+            replay = Payment.objects.get(idempotency_key=key)
+            self.assertEqual(replay.pk, original_id)
+            self.assertEqual(replay.reference, original_ref)
+            self.assertEqual(Payment.objects.filter(idempotency_key=key).count(), 1)
+            self.assertEqual(provider.create_order.call_count, 2)
+            for call in provider.create_order.call_args_list:
+                self.assertEqual(call.kwargs["payment"].pk, original_id)
+                self.assertEqual(call.kwargs["payment"].reference, original_ref)
+
     def test_promotion_payment_fulfils_once(self):
         p = create_promotion_payment(
             seller=self.seller,
