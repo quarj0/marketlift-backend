@@ -1,5 +1,7 @@
 """Stripe-hosted recurring platform billing; separate from Connect seller payouts."""
 from decimal import Decimal
+import logging
+import re
 
 import stripe
 from django.conf import settings
@@ -7,6 +9,14 @@ from django.db import transaction
 from stripe import StripeClient
 
 from .base import BasePaymentProvider, PaymentProviderError, ProviderResult
+
+
+logger = logging.getLogger(__name__)
+
+
+def _safe_stripe_log_value(value, pattern):
+    text = str(value or "")
+    return text if re.fullmatch(pattern, text) else "unknown"
 
 
 def plain(value):
@@ -24,10 +34,26 @@ class StripeBillingProvider(BasePaymentProvider):
             raise PaymentProviderError("Stripe billing is not configured.")
         self.client = StripeClient(key, max_network_retries=2)
 
-    def call(self, method, *args):
+    def call(self, method, *args, operation="unknown"):
         try:
             return plain(method(*args))
         except stripe.StripeError as exc:
+            # Never log the exception string, response body, parameters or API
+            # key: they can contain payment details. Keep enough structured
+            # Stripe metadata to find the failing request in the dashboard.
+            status = getattr(exc, "http_status", None)
+            logger.warning(
+                "Stripe billing API error operation=%s type=%s status=%s code=%s request_id=%s",
+                _safe_stripe_log_value(operation, r"[a-z_.]{1,64}"),
+                type(exc).__name__,
+                status if isinstance(status, int) and 400 <= status <= 599 else "unknown",
+                _safe_stripe_log_value(getattr(exc, "code", None), r"[a-z0-9_]{1,64}"),
+                _safe_stripe_log_value(getattr(exc, "request_id", None), r"req_[A-Za-z0-9]{3,64}"),
+            )
+            if isinstance(exc, (stripe.AuthenticationError, stripe.PermissionError)):
+                raise PaymentProviderError("Stripe billing is unavailable. Please contact support.") from exc
+            if isinstance(exc, stripe.InvalidRequestError):
+                raise PaymentProviderError("Stripe could not start billing. Please contact support.") from exc
             raise PaymentProviderError("Stripe could not complete the billing request. Please try again.") from exc
 
     @transaction.atomic
@@ -41,7 +67,7 @@ class StripeBillingProvider(BasePaymentProvider):
             "email": seller.user.email,
             "name": seller.display_name or seller.user.full_name,
             "metadata": {"marketlift_seller_id": str(seller.pk)},
-        }, {"idempotency_key": f"billing-customer:{seller.pk}"})
+        }, {"idempotency_key": f"billing-customer:{seller.pk}"}, operation="customers.create")
         return SellerBillingAccount.objects.create(seller=seller, stripe_customer_id=customer["id"]).stripe_customer_id
 
     @transaction.atomic
@@ -53,7 +79,7 @@ class StripeBillingProvider(BasePaymentProvider):
         if not plan.stripe_product_id:
             product = self.call(self.client.v1.products.create, {
                 "name": f"Marketlift {plan.name}", "metadata": {"marketlift_plan": plan.code},
-            }, {"idempotency_key": f"billing-product:{plan.pk}"})
+            }, {"idempotency_key": f"billing-product:{plan.pk}"}, operation="products.create")
             plan.stripe_product_id = product["id"]
             plan.save(update_fields=("stripe_product_id", "updated_at"))
         profile = profile_for_country_code(country_code)
@@ -65,7 +91,7 @@ class StripeBillingProvider(BasePaymentProvider):
             "product": plan.stripe_product_id, "currency": profile.currency.lower(),
             "unit_amount": cents, "recurring": {"interval": "year" if cycle == "yearly" else "month"},
             "metadata": {"marketlift_plan": plan.code, "marketlift_cycle": cycle, "marketlift_country": country_code},
-        }, {"idempotency_key": f"billing-price:{plan.pk}:{profile.currency}:{cycle}:{cents}"})
+        }, {"idempotency_key": f"billing-price:{plan.pk}:{profile.currency}:{cycle}:{cents}"}, operation="prices.create")
         return price["id"], plan.stripe_product_id
 
     def create_order(self, *, payment, payer, card=None):
@@ -95,7 +121,7 @@ class StripeBillingProvider(BasePaymentProvider):
                 "currency": payment.currency.lower(), "unit_amount": int(payment.amount * 100),
                 "product_data": {"name": f"Marketlift {payment.promotion_product.name}"},
             }}], payment_intent_data={"metadata": metadata})
-        result = self.call(self.client.v1.checkout.sessions.create, params, {"idempotency_key": payment.idempotency_key})
+        result = self.call(self.client.v1.checkout.sessions.create, params, {"idempotency_key": payment.idempotency_key}, operation="checkout.sessions.create")
         return self.extract(result)
 
     def extract(self, result):
@@ -112,5 +138,5 @@ class StripeBillingProvider(BasePaymentProvider):
         )
 
     def get_order(self, order_id):
-        result = self.call(self.client.v1.checkout.sessions.retrieve, order_id)
+        result = self.call(self.client.v1.checkout.sessions.retrieve, order_id, operation="checkout.sessions.retrieve")
         return self.extract(result)
