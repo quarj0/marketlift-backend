@@ -77,6 +77,11 @@ jobs:
           uv sync --frozen
           uv run python manage.py check
           uv run python manage.py makemigrations --check --dry-run
+          # Run the production Stripe regression tests early to surface any
+          # billing breakage before the longer full Django suite.
+          uv run python manage.py test --noinput \
+            subscriptions.tests_stripe_billing.StripeCheckoutContractTests \
+            subscriptions.tests_stripe_billing.DurableSubscriptionCheckoutTests
           # Critical cross-market and refund-safety checks run first, so a
           # payment regression fails fast instead of consuming a full-suite run.
           uv run python manage.py test --noinput \
