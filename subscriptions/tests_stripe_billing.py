@@ -33,7 +33,7 @@ class RecurringBillingTests(TestCase):
             "items": {"data": [{"id": "si_test", "current_period_start": int(self.start.timestamp()), "current_period_end": int(self.end.timestamp()), "price": {"currency": "brl", "metadata": {"marketlift_plan": "pro", "marketlift_cycle": "monthly", "marketlift_country": "BR"}}}]},
         }
         self.provider = Mock()
-        self.provider.call.side_effect = lambda *args: deepcopy(self.snapshot)
+        self.provider.call.side_effect = lambda *args, **kwargs: deepcopy(self.snapshot)
 
     def sync(self):
         return sync_subscription("sub_test", provider=self.provider)
@@ -159,6 +159,24 @@ class StripeCheckoutContractTests(TestCase):
             self.assertEqual(result.status, "pending")
 
 
+    def test_stripe_billing_api_errors_keep_sensitive_details_out_of_logs(self):
+        import stripe
+        from unittest.mock import patch
+        from payments.providers.base import PaymentProviderError
+        from payments.providers.stripe import StripeBillingProvider
+
+        with patch("payments.providers.stripe.StripeClient"):
+            provider = StripeBillingProvider()
+        sensitive_detail = "private@example.com sk_live_do_not_log"
+        failure = stripe.InvalidRequestError(sensitive_detail, param="customer")
+        with self.assertLogs("payments.providers.stripe", level="WARNING") as captured:
+            with self.assertRaisesMessage(PaymentProviderError, "Please contact support"):
+                provider.call(Mock(side_effect=failure), operation="checkout.sessions.create")
+        self.assertIn("checkout.sessions.create", captured.output[0])
+        self.assertIn("InvalidRequestError", captured.output[0])
+        self.assertNotIn(sensitive_detail, captured.output[0])
+        self.assertNotIn("sk_live_", captured.output[0])
+
     def test_promotions_use_one_time_checkout_and_return_to_listings(self):
         from unittest.mock import patch
         from payments.providers.stripe import StripeBillingProvider
@@ -204,6 +222,34 @@ class DurableSubscriptionCheckoutTests(TestCase):
             self.assertEqual(send.call_args_list[0].kwargs["payment"].pk, send.call_args_list[1].kwargs["payment"].pk)
         self.assertEqual(Payment.objects.count(), 1)
         self.assertIsNotNone(Payment.objects.get().auto_renew_consented_at)
+
+    def test_pending_stripe_history_refresh_is_read_only_and_checkout_retry_reuses_attempt(self):
+        from unittest.mock import patch
+        from payments.services import create_subscription_payment, refresh_payment
+
+        with patch("payments.services._send_to_provider", side_effect=ValidationError("Network timeout")) as send:
+            with self.assertRaisesMessage(ValidationError, "Network timeout"):
+                create_subscription_payment(**self.kwargs)
+            attempt = Payment.objects.get()
+            self.assertEqual(attempt.status, Payment.Status.PENDING)
+            self.assertFalse(attempt.provider_order_id)
+
+            send.reset_mock()
+            refreshed = refresh_payment(payment=attempt)
+            self.assertEqual(refreshed.pk, attempt.pk)
+            self.assertEqual(refreshed.status, Payment.Status.PENDING)
+            send.assert_not_called()
+
+            # A new click in the browser must retry the same persisted
+            # payment/Stripe idempotency key rather than create a second one.
+            with self.assertRaisesMessage(ValidationError, "Network timeout"):
+                create_subscription_payment(**{**self.kwargs, "idempotency_key": "new-browser-click"})
+            self.assertEqual(send.call_count, 1)
+            retried = send.call_args.kwargs["payment"]
+            self.assertEqual(retried.pk, attempt.pk)
+            self.assertEqual(retried.idempotency_key, "durable-request")
+
+        self.assertEqual(Payment.objects.count(), 1)
 
     def test_backend_requires_explicit_renewal_consent(self):
         from payments.services import create_subscription_payment
