@@ -33,7 +33,7 @@ class RecurringBillingTests(TestCase):
             "items": {"data": [{"id": "si_test", "current_period_start": int(self.start.timestamp()), "current_period_end": int(self.end.timestamp()), "price": {"currency": "brl", "metadata": {"marketlift_plan": "pro", "marketlift_cycle": "monthly", "marketlift_country": "BR"}}}]},
         }
         self.provider = Mock()
-        self.provider.call.side_effect = lambda *args: deepcopy(self.snapshot)
+        self.provider.call.side_effect = lambda *args, **kwargs: deepcopy(self.snapshot)
 
     def sync(self):
         return sync_subscription("sub_test", provider=self.provider)
