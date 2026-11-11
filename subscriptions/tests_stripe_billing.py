@@ -406,3 +406,46 @@ class DurableSubscriptionCheckoutTests(TestCase):
             params = client.return_value.v1.checkout.sessions.list.call_args.args[0]
             self.assertEqual(params["customer"], "cus_owned")
             self.assertEqual(params["limit"], 100)
+
+    def test_checkout_errors_preserve_an_outcome_confirmed_during_provider_call(self):
+        from unittest.mock import patch
+        from payments.providers.base import PaymentProviderError
+        from payments.services import create_subscription_payment
+
+        for status, timestamp_field in (
+            (Payment.Status.PAID, "paid_at"),
+            (Payment.Status.REFUNDED, "refunded_at"),
+            (Payment.Status.CANCELLED, "cancelled_at"),
+            (Payment.Status.FAILED, "failed_at"),
+        ):
+            for retryable in (True, False):
+                with self.subTest(status=status, retryable=retryable):
+                    confirmed_at = timezone.now()
+
+                    def settle_then_raise(*, payment, payer, card):
+                        # A separate webhook updates the database while the
+                        # request still holds its original pending instance.
+                        Payment.objects.filter(pk=payment.pk).update(**{
+                            "status": status,
+                            timestamp_field: confirmed_at,
+                            "provider_status": "webhook-confirmed",
+                            "provider_order_id": "cs_webhook",
+                            "failure_message": "",
+                        })
+                        raise PaymentProviderError("Checkout request failed", retryable=retryable)
+
+                    provider = Mock()
+                    provider.name = "stripe"
+                    provider.create_order.side_effect = settle_then_raise
+                    with patch("payments.services.get_payment_provider", return_value=provider):
+                        payment = create_subscription_payment(**{
+                            **self.kwargs,
+                            "idempotency_key": f"confirmed-{status}-{retryable}",
+                        })
+                    self.assertEqual(payment.status, status)
+                    payment.refresh_from_db()
+                    self.assertEqual(payment.status, status)
+                    self.assertEqual(getattr(payment, timestamp_field), confirmed_at)
+                    self.assertEqual(payment.provider_status, "webhook-confirmed")
+                    self.assertEqual(payment.provider_order_id, "cs_webhook")
+                    self.assertEqual(payment.failure_message, "")

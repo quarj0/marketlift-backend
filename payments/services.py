@@ -301,12 +301,23 @@ def _send_to_provider(*, payment, payer, card, request=None):
         if payment.provider == "stripe":
             # A rejected request is definitive. A timeout may have succeeded;
             # keep it pending for signed webhooks/read-only reconciliation.
-            payment.failure_message = str(exc)
-            if not exc.retryable:
-                payment.status = Payment.Status.FAILED
-                payment.failed_at = timezone.now()
-                payment.provider_status = "failed"
-            payment.save(update_fields=("status", "failed_at", "provider_status", "failure_message", "updated_at"))
+            with transaction.atomic():
+                # Webhooks can settle this payment during the network call.
+                # Use the same lock order as provider reconciliation and reload
+                # before deciding whether the error can change its outcome.
+                type(payment.seller).objects.select_for_update().get(pk=payment.seller_id)
+                Payment.objects.select_for_update().get(pk=payment.pk)
+                payment.refresh_from_db()
+                if payment.status != Payment.Status.PENDING:
+                    return payment
+                payment.failure_message = str(exc)
+                fields = ["failure_message", "updated_at"]
+                if not exc.retryable:
+                    payment.status = Payment.Status.FAILED
+                    payment.failed_at = timezone.now()
+                    payment.provider_status = "failed"
+                    fields.extend(("status", "failed_at", "provider_status"))
+                payment.save(update_fields=fields)
             return payment
         payment.status = Payment.Status.FAILED
         payment.failure_message = str(exc)
