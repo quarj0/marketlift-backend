@@ -103,14 +103,20 @@ class PaymentMutation:
             raise not_found_error("Payment", code="PAYMENT_NOT_FOUND") from exc
         if payment.status != Payment.Status.PENDING:
             return payment_to_type(payment)
+        if not payment.provider_order_id:
+            # An earlier Stripe checkout attempt may have timed out before a
+            # session ID was persisted. Do not create an untracked session merely
+            # to cancel it, or claim an ambiguous remote attempt was cancelled.
+            raise validation_error(
+                ValidationError("This checkout has no confirmed Stripe session. Retry it from your plan page before cancelling."),
+                code="PAYMENT_VALIDATION_ERROR",
+            )
         from payments.providers.stripe import StripeBillingProvider
         try:
             provider = StripeBillingProvider()
-            if not payment.provider_order_id:
-                payment = refresh_payment(payment=payment, request=request_from_info(info))
-            session = provider.call(provider.client.v1.checkout.sessions.retrieve, payment.provider_order_id)
+            session = provider.call(provider.client.v1.checkout.sessions.retrieve, payment.provider_order_id, operation="checkout.sessions.retrieve")
             if session.get("status") == "open":
-                provider.call(provider.client.v1.checkout.sessions.expire, payment.provider_order_id)
+                provider.call(provider.client.v1.checkout.sessions.expire, payment.provider_order_id, operation="checkout.sessions.expire")
             payment = refresh_payment(payment=payment, request=request_from_info(info))
         except (ValidationError, PaymentProviderError) as exc:
             raise validation_error(exc if isinstance(exc, ValidationError) else ValidationError(str(exc)), code="PAYMENT_VALIDATION_ERROR") from exc
