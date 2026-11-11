@@ -124,3 +124,46 @@ class PromotionPurchaseLifecycleTests(TestCase):
         self.assertEqual(result, {"checked": 1, "failed": 1})
         self.assertEqual(second.status, "paid")
         self.assertEqual(ListingPromotion.objects.count(), 1)
+
+    def test_signed_async_checkout_failure_is_terminal_without_activating_promotion(self):
+        payment = self.payment(reference="async-failed")
+        provider = Mock()
+        provider.get_order.return_value = ProviderResult(
+            order_id=payment.provider_order_id, status="pending", amount=payment.amount, currency=payment.currency,
+        )
+        with patch("payments.services.get_payment_provider", return_value=provider):
+            process_billing_event(event_id="evt_async_failed", event_type="checkout.session.async_payment_failed", raw=b"signed-failure", data={
+                "id": payment.provider_order_id, "status": "complete", "payment_status": "unpaid",
+                "metadata": {"marketlift_billing_payment_id": str(payment.pk)},
+            })
+        payment.refresh_from_db()
+        self.assertEqual(payment.status, Payment.Status.FAILED)
+        self.assertFalse(ListingPromotion.objects.exists())
+        provider.create_order.assert_not_called()
+
+    def test_old_failure_event_cannot_downgrade_a_current_paid_checkout(self):
+        payment = self.payment(reference="async-paid")
+        provider = Mock()
+        provider.get_order.return_value = self.snapshot(payment)
+        with patch("payments.services.get_payment_provider", return_value=provider):
+            process_billing_event(event_id="evt_old_async_failed", event_type="checkout.session.async_payment_failed", raw=b"old-signed-failure", data={
+                "id": payment.provider_order_id, "status": "complete", "payment_status": "unpaid",
+                "metadata": {"marketlift_billing_payment_id": str(payment.pk)},
+            })
+        payment.refresh_from_db()
+        self.assertEqual(payment.status, Payment.Status.PAID)
+        self.assertEqual(ListingPromotion.objects.count(), 1)
+
+    def test_terminal_checkout_is_not_reopened_by_a_pending_snapshot(self):
+        for status in (Payment.Status.FAILED, Payment.Status.CANCELLED):
+            with self.subTest(status=status):
+                payment = self.payment(reference=f"terminal-{status}")
+                payment.status = status
+                payment.save()
+                provider = Mock()
+                provider.get_order.return_value = self.snapshot(payment, "pending")
+                with patch("payments.services.get_payment_provider", return_value=provider):
+                    refresh_payment(payment=payment)
+                payment.refresh_from_db()
+                self.assertEqual(payment.status, status)
+        self.assertFalse(ListingPromotion.objects.exists())

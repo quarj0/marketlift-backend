@@ -15,7 +15,9 @@ class ProviderResult:
 
 
 class PaymentProviderError(Exception):
-    pass
+    def __init__(self, message, *, retryable=True):
+        super().__init__(message)
+        self.retryable = retryable
 
 
 class BasePaymentProvider:
