@@ -294,16 +294,31 @@ def create_promotion_payment(
 
 
 def _send_to_provider(*, payment, payer, card, request=None):
-    provider = get_payment_provider(name=payment.provider)
     try:
+        provider = get_payment_provider(name=payment.provider)
         result = provider.create_order(payment=payment, payer=payer, card=card)
     except PaymentProviderError as exc:
         if payment.provider == "stripe":
-            # The remote operation may have succeeded before a timeout. Keep the
-            # durable attempt pending and retry its original idempotency key.
-            payment.failure_message = str(exc)
-            payment.save(update_fields=("failure_message", "updated_at"))
-            raise ValidationError(str(exc)) from exc
+            # A rejected request is definitive. A timeout may have succeeded;
+            # keep it pending for signed webhooks/read-only reconciliation.
+            with transaction.atomic():
+                # Webhooks can settle this payment during the network call.
+                # Use the same lock order as provider reconciliation and reload
+                # before deciding whether the error can change its outcome.
+                type(payment.seller).objects.select_for_update().get(pk=payment.seller_id)
+                Payment.objects.select_for_update().get(pk=payment.pk)
+                payment.refresh_from_db()
+                if payment.status != Payment.Status.PENDING:
+                    return payment
+                payment.failure_message = str(exc)
+                fields = ["failure_message", "updated_at"]
+                if not exc.retryable:
+                    payment.status = Payment.Status.FAILED
+                    payment.failed_at = timezone.now()
+                    payment.provider_status = "failed"
+                    fields.extend(("status", "failed_at", "provider_status"))
+                payment.save(update_fields=fields)
+            return payment
         payment.status = Payment.Status.FAILED
         payment.failure_message = str(exc)
         payment.failed_at = timezone.now()
@@ -347,7 +362,7 @@ def sync_payment_from_provider(
     payment.checkout_data = {**(payment.checkout_data or {}), **(result.checkout_data or {})}
     new = _status_from_provider(result.status, result.status_detail)
     if (
-        payment.status in {Payment.Status.PAID, Payment.Status.REFUNDED}
+        payment.status in {Payment.Status.PAID, Payment.Status.REFUNDED, Payment.Status.FAILED, Payment.Status.CANCELLED}
         and new == Payment.Status.PENDING
     ):
         new = payment.status
@@ -458,6 +473,14 @@ def refresh_payment(*, payment, request=None):
     # create a Stripe Checkout Session. Only an explicit checkout mutation may
     # retry an uninitialized attempt, using its persisted idempotency key.
     if not payment.provider_order_id:
+        if payment.provider == "stripe" and payment.status == Payment.Status.PENDING:
+            provider = get_payment_provider(name=payment.provider)
+            try:
+                result = provider.recover_order(payment)
+            except PaymentProviderError as exc:
+                raise ValidationError(str(exc)) from exc
+            if result is not None:
+                return sync_payment_from_provider(payment=payment, result=result, request=request)
         return payment
     provider = get_payment_provider(name=payment.provider)
     try:

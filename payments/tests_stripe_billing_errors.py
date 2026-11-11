@@ -61,3 +61,18 @@ class StripeBillingErrorTests(SimpleTestCase):
         client.assert_called_once_with(
             "sk_test_stub", max_network_retries=0, http_client=http_client.return_value
         )
+
+    def test_definitive_rejections_and_uncertain_failures_have_distinct_outcomes(self):
+        cases = [
+            (stripe.InvalidRequestError("Invalid customer", param="customer", http_status=400), False),
+            (stripe.AuthenticationError("Invalid key", http_status=401), False),
+            (stripe.RateLimitError("Busy", http_status=429), True),
+            (stripe.APIError("Unavailable", http_status=503), True),
+            (stripe.APIConnectionError("Timed out"), True),
+        ]
+        for error, retryable in cases:
+            with self.subTest(error=type(error).__name__):
+                with self.assertLogs("payments.providers.stripe", level="WARNING"):
+                    with self.assertRaises(PaymentProviderError) as caught:
+                        StripeBillingProvider().call(Mock(side_effect=error))
+                self.assertEqual(caught.exception.retryable, retryable)

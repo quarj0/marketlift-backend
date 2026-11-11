@@ -25,7 +25,7 @@ nor a Connect recipient account is required to buy a platform plan.
 - Annual subscribers receive the advertised monthly promotion credits. Credits
   reset each month, do not roll over, and cannot refresh twice in the same month.
 - Billing history records each paid invoice once and links to Stripe invoices.
-  An unfinished checkout can be resumed or expired before selecting another plan.
+  Pending checkouts are confirmed automatically from Stripe.
 
 Existing listings are not deleted when a subscription ends. New publications are
 checked against the effective plan's listing limit. Legacy prepaid subscriptions
@@ -93,7 +93,8 @@ repeated events create only one activation.
 
 The seller listing return page refreshes the `promotionPayment` from Stripe.
 Opening payment history also checks up to ten pending Stripe checkouts that
-already have a provider session; individual rows offer a manual refresh. Existing
+already have a provider session. Pending history rows update automatically;
+there are no manual payment retry or status-refresh controls. Existing
 paid purchases stuck pending can therefore recover without purchasing again.
 The scheduled reconciliation task skips individual provider failures so one stale
 checkout cannot block unrelated purchases.
@@ -113,11 +114,13 @@ available once the backend is deployed. No new database migration is required.
 Billing API requests have a 45-second browser deadline because a first checkout
 can create a customer, product, price and Checkout session in sequence. The
 backend Stripe client uses a 3-second connection timeout, a 6-second read timeout
-and no automatic network retries. A failed or ambiguous attempt remains pending;
-explicit retries reuse its persisted payment and original idempotency key.
+and no automatic network retries. A definite Stripe rejection is recorded as
+failed. An ambiguous timeout remains pending for signed webhooks and read-only
+reconciliation; it must never be presented as confirmed success or failure.
 Successful reconciliation clears an earlier checkout failure message. Payment
-history provides a secure checkout link when a pending session is available.
-Opening history never creates a Checkout session automatically.
+history updates automatically while confirmation is pending. Checkout, billing
+history and promotion returns show terminal results without retry/refresh
+buttons. A pending status check never creates a Checkout session.
 If reconciliation confirms an existing subscription while rejecting a second
 purchase, the confirmed payment and subscription are committed before the
 validation error is returned.
@@ -137,3 +140,18 @@ individual readiness results, including realtime. If only realtime fails, run
 TLS configuration and Channels commands are supported. A passing Django cache
 check alone does not verify the channel layer. Preserve the failing readiness
 result until the channel round trip actually succeeds.
+
+### Automatic confirmation and lost session IDs
+
+The initial Pay action is protected against duplicate submissions. After that
+action, the browser checks pending payments automatically and stops checking
+after a terminal result. A failed status request is a connection problem, not
+evidence of a failed charge. Stripe remains authoritative.
+
+When an earlier response lost its Checkout session ID, reconciliation reads up
+to 100 recent Checkout sessions for the existing billing customer and requires
+the customer ID, Marketlift payment metadata and reference to match. It never
+creates a customer or checkout while checking status. No match remains pending.
+Signed async checkout failure events mark the payment failed after reconciliation;
+a stale failure cannot override a currently paid provider snapshot. Terminal
+payments cannot be reopened by a later pending snapshot.

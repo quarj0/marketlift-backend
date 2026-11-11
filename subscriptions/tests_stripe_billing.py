@@ -136,6 +136,26 @@ class RecurringBillingTests(TestCase):
         self.assertEqual(_period_end(leap, "yearly"), datetime(2029, 2, 28, tzinfo=dt_timezone.utc))
 
 
+    def test_confirmation_recovers_a_paid_session_without_creating_checkout(self):
+        from unittest.mock import patch
+        from payments.providers.base import ProviderResult
+        from payments.services import refresh_payment
+        provider = Mock()
+        provider.recover_order.return_value = ProviderResult(
+            order_id="cs_recovered", status="success", amount=Decimal("90.00"), currency="BRL",
+            checkout_data={"stripe_subscription_id": "sub_test"},
+        )
+        with patch("payments.services.get_payment_provider", return_value=provider), patch("subscriptions.stripe_billing.StripeBillingProvider", return_value=self.provider):
+            refresh_payment(payment=self.payment)
+        self.payment.refresh_from_db()
+        self.assertEqual(self.payment.status, Payment.Status.PAID)
+        self.assertEqual(self.payment.provider_order_id, "cs_recovered")
+        self.assertEqual(self.payment.subscription.provider_subscription_id, "sub_test")
+        self.assertEqual(get_effective_plan(self.seller).code, "pro")
+        self.assertEqual(Payment.objects.count(), 1)
+        provider.create_order.assert_not_called()
+
+
 @override_settings(STRIPE_SECRET_KEY="sk_test_stub", STRIPE_WEBHOOK_SECRET="whsec_test", MARKETLIFT_FRONTEND_URL="https://dev.marketlift.com.br")
 class StripeCheckoutContractTests(TestCase):
     def test_subscription_checkout_is_recurring_card_and_carries_owned_metadata(self):
@@ -276,8 +296,8 @@ class DurableSubscriptionCheckoutTests(TestCase):
             ProviderResult(order_id="cs_recovered", status="pending", amount=Decimal("90.00"), currency="BRL", checkout_data={"authorization_url": "https://checkout.stripe.com/c/pay/cs_recovered"}),
         ]
         with patch("payments.services.get_payment_provider", return_value=provider):
-            with self.assertRaises(ValidationError):
-                create_subscription_payment(**self.kwargs)
+            pending = create_subscription_payment(**self.kwargs)
+            self.assertEqual(pending.status, Payment.Status.PENDING)
             original = Payment.objects.get()
             self.assertEqual(original.status, Payment.Status.PENDING)
             self.assertTrue(original.failure_message)
@@ -322,3 +342,110 @@ class DurableSubscriptionCheckoutTests(TestCase):
         self.assertEqual(initial.status, Payment.Status.PAID)
         self.assertEqual(initial.subscription.provider_subscription_id, "sub_recovered")
         self.assertEqual(Payment.objects.count(), 1)
+
+    def test_definitive_stripe_rejection_is_returned_as_failed_without_status_retry(self):
+        from unittest.mock import patch
+        from payments.providers.base import PaymentProviderError
+        from payments.services import create_subscription_payment, refresh_payment
+        provider = Mock()
+        provider.name = "stripe"
+        provider.create_order.side_effect = PaymentProviderError("Stripe rejected the checkout.", retryable=False)
+        with patch("payments.services.get_payment_provider", return_value=provider):
+            failed = create_subscription_payment(**self.kwargs)
+            self.assertEqual(failed.status, Payment.Status.FAILED)
+            self.assertIsNotNone(failed.failed_at)
+            self.assertEqual(refresh_payment(payment=failed).status, Payment.Status.FAILED)
+        provider.recover_order.assert_not_called()
+        self.assertEqual(provider.create_order.call_count, 1)
+        self.assertEqual(Payment.objects.count(), 1)
+
+    def test_ambiguous_checkout_remains_pending_and_confirmation_does_not_resubmit(self):
+        from unittest.mock import patch
+        from payments.providers.base import PaymentProviderError
+        from payments.services import create_subscription_payment, refresh_payment
+        provider = Mock()
+        provider.name = "stripe"
+        provider.create_order.side_effect = PaymentProviderError("Network timeout")
+        provider.recover_order.return_value = None
+        with patch("payments.services.get_payment_provider", return_value=provider):
+            pending = create_subscription_payment(**self.kwargs)
+            self.assertEqual(pending.status, Payment.Status.PENDING)
+            self.assertEqual(refresh_payment(payment=pending).status, Payment.Status.PENDING)
+        self.assertEqual(provider.create_order.call_count, 1)
+        provider.recover_order.assert_called_once()
+        self.assertFalse(SellerSubscription.objects.exists())
+
+    def test_session_recovery_reads_only_owned_payment_metadata(self):
+        from unittest.mock import patch
+        from payments.providers.stripe import StripeBillingProvider
+        from payments.services import create_subscription_payment, refresh_payment
+        from payments.providers.base import PaymentProviderError
+        provider = Mock()
+        provider.name = "stripe"
+        provider.create_order.side_effect = PaymentProviderError("Timeout")
+        with patch("payments.services.get_payment_provider", return_value=provider):
+            pending = create_subscription_payment(**self.kwargs)
+        SellerBillingAccount.objects.create(seller=self.seller, stripe_customer_id="cus_owned")
+        session = {
+            "id": "cs_owned", "client_reference_id": pending.reference, "customer": "cus_owned",
+            "metadata": {"marketlift_billing_payment_id": str(pending.pk)},
+            "status": "expired", "payment_status": "unpaid", "amount_total": 9000, "currency": "brl",
+        }
+        with patch("payments.providers.stripe.StripeClient") as client:
+            client.return_value.v1.checkout.sessions.list.return_value = {"data": [
+                {**session, "id": "cs_other", "metadata": {"marketlift_billing_payment_id": "another-payment"}},
+                {**session, "id": "cs_wrong_customer", "customer": "cus_other"},
+                {**session, "id": "cs_wrong_reference", "client_reference_id": "ML-OTHER"},
+                session,
+            ]}
+            recovered = refresh_payment(payment=pending)
+            self.assertEqual(recovered.status, Payment.Status.CANCELLED)
+            self.assertEqual(recovered.provider_order_id, "cs_owned")
+            client.return_value.v1.checkout.sessions.create.assert_not_called()
+            client.return_value.v1.customers.create.assert_not_called()
+            params = client.return_value.v1.checkout.sessions.list.call_args.args[0]
+            self.assertEqual(params["customer"], "cus_owned")
+            self.assertEqual(params["limit"], 100)
+
+    def test_checkout_errors_preserve_an_outcome_confirmed_during_provider_call(self):
+        from unittest.mock import patch
+        from payments.providers.base import PaymentProviderError
+        from payments.services import create_subscription_payment
+
+        for status, timestamp_field in (
+            (Payment.Status.PAID, "paid_at"),
+            (Payment.Status.REFUNDED, "refunded_at"),
+            (Payment.Status.CANCELLED, "cancelled_at"),
+            (Payment.Status.FAILED, "failed_at"),
+        ):
+            for retryable in (True, False):
+                with self.subTest(status=status, retryable=retryable):
+                    confirmed_at = timezone.now()
+
+                    def settle_then_raise(*, payment, payer, card):
+                        # A separate webhook updates the database while the
+                        # request still holds its original pending instance.
+                        Payment.objects.filter(pk=payment.pk).update(**{
+                            "status": status,
+                            timestamp_field: confirmed_at,
+                            "provider_status": "webhook-confirmed",
+                            "provider_order_id": "cs_webhook",
+                            "failure_message": "",
+                        })
+                        raise PaymentProviderError("Checkout request failed", retryable=retryable)
+
+                    provider = Mock()
+                    provider.name = "stripe"
+                    provider.create_order.side_effect = settle_then_raise
+                    with patch("payments.services.get_payment_provider", return_value=provider):
+                        payment = create_subscription_payment(**{
+                            **self.kwargs,
+                            "idempotency_key": f"confirmed-{status}-{retryable}",
+                        })
+                    self.assertEqual(payment.status, status)
+                    payment.refresh_from_db()
+                    self.assertEqual(payment.status, status)
+                    self.assertEqual(getattr(payment, timestamp_field), confirmed_at)
+                    self.assertEqual(payment.provider_status, "webhook-confirmed")
+                    self.assertEqual(payment.provider_order_id, "cs_webhook")
+                    self.assertEqual(payment.failure_message, "")

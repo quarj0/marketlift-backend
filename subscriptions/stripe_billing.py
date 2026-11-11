@@ -195,7 +195,22 @@ def process_billing_event(*, event_id, event_type, data, raw):
             if event_type.startswith("checkout.session.") and not payment.provider_order_id and data.get("id"):
                 payment.provider_order_id = data["id"]
                 payment.save(update_fields=("provider_order_id", "updated_at"))
-            refresh_payment(payment=payment)
+            payment = refresh_payment(payment=payment)
+            if (
+                event_type == "checkout.session.async_payment_failed"
+                and data.get("id") == payment.provider_order_id
+                and data.get("status") == "complete"
+                and data.get("payment_status") == "unpaid"
+                and payment.status == Payment.Status.PENDING
+            ):
+                # This signed event confirms the whole checkout failed. A
+                # generic card-attempt failure can still recover inside Stripe.
+                from payments.providers.base import ProviderResult
+                from payments.services import sync_payment_from_provider
+                sync_payment_from_provider(payment=payment, result=ProviderResult(
+                    order_id=payment.provider_order_id, status="failed",
+                    amount=payment.amount, currency=payment.currency,
+                ))
     else:
         subscription_id = data.get("id") if event_type.startswith("customer.subscription.") else object_id(data.get("subscription") or ((data.get("parent") or {}).get("subscription_details") or {}).get("subscription"))
         if subscription_id:
