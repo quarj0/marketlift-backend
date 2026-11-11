@@ -93,7 +93,12 @@ jobs:
             payments.tests_checkout_reconciliation.CheckoutReconciliationTests.test_successful_session_updates_order_without_webhook \
             payments.tests_checkout_reconciliation.CheckoutReconciliationTests.test_paid_session_without_charge_is_reconciled_only_after_charge_exists \
             payments.tests_checkout_reconciliation.CheckoutReconciliationTests.test_stripe_payment_intent_mismatch_never_approves_checkout
-          uv run python manage.py test --noinput
+          # PR gate: exercise Stripe and cross-market reconciliation promptly.
+          # The unchanged master workflow runs the full suite before any deploy.
+          uv run python manage.py test --noinput \
+            payments.tests_checkout_reconciliation \
+            payments.tests_stripe_commerce \
+            subscriptions.tests_stripe_billing
 
   deploy:
     name: Queue Coolify production deployment
