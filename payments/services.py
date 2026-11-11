@@ -130,6 +130,7 @@ def _prepare_subscription_payment(
     card=None,
     request=None,
 ):
+    """Return the durable attempt and any rejection to raise after committing it."""
     require_payments_enabled()
     from subscriptions.models import SellerSubscription
     type(seller).objects.select_for_update().get(pk=seller.pk)
@@ -157,7 +158,7 @@ def _prepare_subscription_payment(
             or existing.method != method
         ):
             raise ValidationError("Idempotency key has already been used for a different purchase.")
-        return existing
+        return existing, ""
     provider_name = get_payment_provider(country_code=profile.country_code).name
     if provider_name == "stripe":
         if not auto_renew_consent:
@@ -170,10 +171,12 @@ def _prepare_subscription_payment(
             pending = refresh_payment(payment=pending, request=request)
             if pending.status == Payment.Status.PENDING:
                 if pending.seller_plan_id == plan.id and pending.billing_cycle == billing_cycle:
-                    return pending
-                raise ValidationError("Complete or cancel the existing subscription checkout before choosing another plan.")
+                    return pending, ""
+                return pending, "Complete or cancel the existing subscription checkout before choosing another plan."
             if pending.status == Payment.Status.PAID:
-                raise ValidationError("Your subscription is already active. Manage it from your plan page.")
+                # Do not roll back the confirmed payment/subscription just to
+                # reject a second purchase. The caller raises after commit.
+                return pending, "Your subscription is already active. Manage it from your plan page."
     amount = _money(
         seller_plan_price(
             plan=plan,
@@ -200,13 +203,15 @@ def _prepare_subscription_payment(
     )
     payment.full_clean()
     payment.save()
-    return payment
+    return payment, ""
 
 
 def create_subscription_payment(**kwargs):
     # Commit the local attempt before a network call. An ambiguous timeout must
     # retry the same reference/Stripe idempotency key, never create a second one.
-    payment = _prepare_subscription_payment(**kwargs)
+    payment, rejection = _prepare_subscription_payment(**kwargs)
+    if rejection:
+        raise ValidationError(rejection)
     if payment.provider == "stripe":
         if payment.status == Payment.Status.PENDING and not payment.provider_order_id:
             _send_to_provider(payment=payment, payer=build_payer(user=payment.user, payer=kwargs.get("payer"), method=payment.method), card=None, request=kwargs.get("request"))
@@ -338,6 +343,7 @@ def sync_payment_from_provider(
     payment.provider_payment_id = result.payment_id or payment.provider_payment_id
     payment.provider_status = result.status
     payment.provider_status_detail = result.status_detail
+    payment.failure_message = ""
     payment.checkout_data = {**(payment.checkout_data or {}), **(result.checkout_data or {})}
     new = _status_from_provider(result.status, result.status_detail)
     if (

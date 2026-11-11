@@ -264,3 +264,61 @@ class DurableSubscriptionCheckoutTests(TestCase):
         with self.assertRaisesMessage(ValidationError, "Manage your existing Stripe subscription"):
             create_subscription_payment(**self.kwargs)
         self.assertFalse(Payment.objects.exists())
+
+    def test_failed_attempt_recovers_with_original_key_and_clears_failure(self):
+        from unittest.mock import patch
+        from payments.providers.base import PaymentProviderError, ProviderResult
+        from payments.services import create_subscription_payment, refresh_payment
+        provider = Mock(name="stripe")
+        provider.name = "stripe"
+        provider.create_order.side_effect = [
+            PaymentProviderError("Stripe could not complete the billing request. Please try again."),
+            ProviderResult(order_id="cs_recovered", status="pending", amount=Decimal("90.00"), currency="BRL", checkout_data={"authorization_url": "https://checkout.stripe.com/c/pay/cs_recovered"}),
+        ]
+        with patch("payments.services.get_payment_provider", return_value=provider):
+            with self.assertRaises(ValidationError):
+                create_subscription_payment(**self.kwargs)
+            original = Payment.objects.get()
+            self.assertEqual(original.status, Payment.Status.PENDING)
+            self.assertTrue(original.failure_message)
+            # Status refresh stays read-only; only an explicit checkout retry
+            # may recover an uninitialized attempt.
+            recovered = create_subscription_payment(**self.kwargs)
+        recovered.refresh_from_db()
+        self.assertEqual(Payment.objects.count(), 1)
+        self.assertEqual(recovered.pk, original.pk)
+        self.assertEqual(recovered.idempotency_key, "durable-request")
+        self.assertEqual(recovered.provider_order_id, "cs_recovered")
+        self.assertEqual(recovered.failure_message, "")
+        self.assertEqual(recovered.status, Payment.Status.PENDING)
+        keys = [call.kwargs["payment"].idempotency_key for call in provider.create_order.call_args_list]
+        self.assertEqual(keys, ["durable-request", "durable-request"])
+
+    def test_second_purchase_rejection_preserves_reconciled_payment(self):
+        from unittest.mock import patch
+        from payments.services import create_subscription_payment
+        initial = Payment.objects.create(
+            user=self.seller.user, seller=self.seller, purpose="subscription",
+            seller_plan=self.plan, billing_cycle="monthly", method="card",
+            amount=90, currency="BRL", country_code="BR", provider="stripe",
+            reference="ML-RECOVERED", idempotency_key="original-attempt",
+            provider_order_id="cs_already_paid", auto_renew_consented_at=timezone.now(),
+        )
+
+        def confirm_paid(*, payment, request=None):
+            subscription = SellerSubscription.objects.create(
+                seller=self.seller, plan=self.plan, provider_subscription_id="sub_recovered",
+                provider_status="active", current_period_end=timezone.now() + timedelta(days=30),
+            )
+            payment.status = Payment.Status.PAID
+            payment.subscription = subscription
+            payment.save()
+            return payment
+
+        with patch("payments.services.refresh_payment", side_effect=confirm_paid):
+            with self.assertRaisesMessage(ValidationError, "Your subscription is already active"):
+                create_subscription_payment(**self.kwargs)
+        initial.refresh_from_db()
+        self.assertEqual(initial.status, Payment.Status.PAID)
+        self.assertEqual(initial.subscription.provider_subscription_id, "sub_recovered")
+        self.assertEqual(Payment.objects.count(), 1)
