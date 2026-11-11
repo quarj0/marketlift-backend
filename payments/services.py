@@ -448,9 +448,10 @@ def _fulfil_paid_payment(*, payment: Payment, request=None):
 
 
 def refresh_payment(*, payment, request=None):
+    # Payment history, status polling and webhook reconciliation must never
+    # create a Stripe Checkout Session. Only an explicit checkout mutation may
+    # retry an uninitialized attempt, using its persisted idempotency key.
     if not payment.provider_order_id:
-        if payment.provider == "stripe" and payment.status == Payment.Status.PENDING and getattr(settings, "MARKETLIFT_PAYMENTS_ENABLED", False):
-            _send_to_provider(payment=payment, payer=build_payer(user=payment.user, payer=None, method=payment.method), card=None, request=request)
         return payment
     provider = get_payment_provider(name=payment.provider)
     try:
