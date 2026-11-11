@@ -32,7 +32,12 @@ class StripeBillingProvider(BasePaymentProvider):
         key = getattr(settings, "STRIPE_SECRET_KEY", "")
         if not key:
             raise PaymentProviderError("Stripe billing is not configured.")
-        self.client = StripeClient(key, max_network_retries=2)
+        # A first checkout may make four calls. Keep each call bounded and let
+        # explicit retries reuse the durable payment's original idempotency key.
+        self.client = StripeClient(
+            key, max_network_retries=0,
+            http_client=stripe.RequestsClient(timeout=(3.0, 6.0)),
+        )
 
     def call(self, method, *args, operation="unknown"):
         try:
@@ -43,11 +48,12 @@ class StripeBillingProvider(BasePaymentProvider):
             # Stripe metadata to find the failing request in the dashboard.
             status = getattr(exc, "http_status", None)
             logger.warning(
-                "Stripe billing API error operation=%s type=%s status=%s code=%s request_id=%s",
+                "Stripe billing API error operation=%s type=%s status=%s code=%s param=%s request_id=%s",
                 _safe_stripe_log_value(operation, r"[a-z_.]{1,64}"),
                 type(exc).__name__,
                 status if isinstance(status, int) and 400 <= status <= 599 else "unknown",
                 _safe_stripe_log_value(getattr(exc, "code", None), r"[a-z0-9_]{1,64}"),
+                _safe_stripe_log_value(getattr(exc, "param", None), r"[a-zA-Z0-9_.:\[\]-]{1,120}"),
                 _safe_stripe_log_value(getattr(exc, "request_id", None), r"req_[A-Za-z0-9]{3,64}"),
             )
             if isinstance(exc, (stripe.AuthenticationError, stripe.PermissionError)):

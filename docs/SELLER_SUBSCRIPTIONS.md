@@ -107,3 +107,33 @@ Top of Search under relevance ordering, preserving explicit user-selected sorts.
 Deploy backend and marketplace `dev` changes. Older listing APIs remain readable
 during the rollout; Top of Search and Homepage Featured GraphQL badges become
 available once the backend is deployed. No new database migration is required.
+
+### Billing timeouts and failed checkout diagnostics
+
+Billing API requests have a 45-second browser deadline because a first checkout
+can create a customer, product, price and Checkout session in sequence. The
+backend Stripe client uses a 3-second connection timeout, a 6-second read timeout
+and no automatic network retries. A failed or ambiguous attempt remains pending;
+explicit retries reuse its persisted payment and original idempotency key.
+Successful reconciliation clears an earlier checkout failure message. Payment
+history provides a secure checkout link when a pending session is available.
+Opening history never creates a Checkout session automatically.
+If reconciliation confirms an existing subscription while rejecting a second
+purchase, the confirmed payment and subscription are committed before the
+validation error is returned.
+
+Stripe billing failures log the SDK operation, exception type, HTTP status,
+provider error code, parameter name and Stripe request ID. Raw provider messages,
+request payloads and customer data are excluded. For a repeated billing error,
+use the request ID to inspect the corresponding request in the Stripe Dashboard.
+Do not assume `asyncio.CancelledError` identifies a provider failure: it can also
+mean the browser disconnected or reached its request deadline.
+
+The liveness endpoint can return 200 while `/api/v1/ready/` returns 503. Check the
+individual readiness results, including realtime. If only realtime fails, run
+`python manage.py deployment_diagnostics` inside the deployed backend and inspect
+`readiness check=realtime error_type=...` in service logs. Check that
+`CHANNEL_REDIS_URL` targets the intended Redis service and that its credentials,
+TLS configuration and Channels commands are supported. A passing Django cache
+check alone does not verify the channel layer. Preserve the failing readiness
+result until the channel round trip actually succeeds.
