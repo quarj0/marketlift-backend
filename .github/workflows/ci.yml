@@ -77,18 +77,29 @@ jobs:
           uv sync --frozen
           uv run python manage.py check
           uv run python manage.py makemigrations --check --dry-run
-          # Critical cross-market and refund-safety checks run first, so a
-          # payment regression fails fast instead of consuming a full-suite run.
-          uv run python manage.py test --noinput \
-            payments.tests_ghana_marketplace.GhanaCommerceTests.test_withdrawal_is_pending_until_paystack_confirms_success \
-            payments.tests_ghana_marketplace.GhanaCommerceTests.test_payout_recipient_stores_only_masked_destination \
-            payments.tests_ghana_marketplace.GhanaCommerceTests.test_refund_remains_pending_until_processed_webhook \
-            payments.tests_ghana_marketplace.GhanaCommerceTests.test_ambiguous_ghana_refund_keeps_committed_hold_for_manual_review \
-            payments.tests_ghana_marketplace.GhanaCommerceTests.test_seller_dispute_resolution_cannot_release_pending_ghana_refund \
-            payments.tests_checkout_reconciliation.CheckoutReconciliationTests.test_successful_session_updates_order_without_webhook \
-            payments.tests_checkout_reconciliation.CheckoutReconciliationTests.test_paid_session_without_charge_is_reconciled_only_after_charge_exists \
-            payments.tests_checkout_reconciliation.CheckoutReconciliationTests.test_stripe_payment_intent_mismatch_never_approves_checkout
-          uv run python manage.py test --noinput
+          # Full suite runs on PRs and dev. Production pushes use the
+          # release-critical suite already verified in the PR, avoiding a
+          # second full run (and duplicate targeted tests) before deployment.
+          if [[ "${GITHUB_EVENT_NAME}" == "push" && "${GITHUB_REF}" == "refs/heads/master" ]]; then
+            echo "::notice::Running production release-critical regressions"
+            uv run python manage.py test --noinput \
+              accounts.tests_google_auth \
+              marketlift.security.tests \
+              listings.tests_posting_flow \
+              payments.tests_checkout_reconciliation \
+              payments.tests_stripe_billing_errors \
+              payments.tests_stripe_commerce \
+              subscriptions.tests_stripe_billing \
+              verifications.tests_webhooks \
+              payments.tests_ghana_marketplace.GhanaCommerceTests.test_withdrawal_is_pending_until_paystack_confirms_success \
+              payments.tests_ghana_marketplace.GhanaCommerceTests.test_payout_recipient_stores_only_masked_destination \
+              payments.tests_ghana_marketplace.GhanaCommerceTests.test_refund_remains_pending_until_processed_webhook \
+              payments.tests_ghana_marketplace.GhanaCommerceTests.test_ambiguous_ghana_refund_keeps_committed_hold_for_manual_review \
+              payments.tests_ghana_marketplace.GhanaCommerceTests.test_seller_dispute_resolution_cannot_release_pending_ghana_refund
+          else
+            echo "::notice::Running full test suite for PR or development"
+            uv run python manage.py test --noinput
+          fi
 
   deploy:
     name: Queue Coolify production deployment
@@ -109,6 +120,7 @@ jobs:
           CONTABO_SSH_PRIVATE_KEY: ${{ secrets.CONTABO_SSH_PRIVATE_KEY }}
           CONTABO_SSH_KNOWN_HOSTS: ${{ secrets.CONTABO_SSH_KNOWN_HOSTS }}
           COOLIFY_DEPLOY_TOKEN: ${{ secrets.COOLIFY_DEPLOY_TOKEN }}
+          GITHUB_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -euo pipefail
@@ -118,6 +130,19 @@ jobs:
               exit 1
             fi
           done
+
+          # Coolify deploys the configured branch HEAD, not the checked-out
+          # commit. Never let a delayed older production run deploy a newer
+          # commit that has not passed its own release gate.
+          remote_sha="$(curl --fail --silent --show-error --max-time 20 \
+            --header "Authorization: Bearer ${GITHUB_TOKEN}" \
+            --header "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/${GITHUB_REPOSITORY}/git/ref/heads/master" \
+            | python3 -c 'import json,sys; print(json.load(sys.stdin)["object"]["sha"])')"
+          if [[ "${remote_sha}" != "${GITHUB_SHA}" ]]; then
+            echo "::notice::master advanced; skipping stale deployment, newer run will deploy."
+            exit 0
+          fi
 
           # Persist neither deployment keys nor known-host files in the
           # self-hosted runner's home between jobs.
@@ -141,6 +166,18 @@ jobs:
             kill -0 "$ssh_pid" 2>/dev/null || exit 1
             sleep 1
           done
+
+          # Recheck immediately before queueing to avoid a race with a
+          # newer push while establishing the private tunnel.
+          remote_sha="$(curl --fail --silent --show-error --max-time 20 \
+            --header "Authorization: Bearer ${GITHUB_TOKEN}" \
+            --header "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/${GITHUB_REPOSITORY}/git/ref/heads/master" \
+            | python3 -c 'import json,sys; print(json.load(sys.stdin)["object"]["sha"])')"
+          if [[ "${remote_sha}" != "${GITHUB_SHA}" ]]; then
+            echo "::notice::master advanced while queueing; skipping stale deployment."
+            exit 0
+          fi
 
           # A successful response means deployment has been queued, not
           # necessarily that the release has passed its health checks.
