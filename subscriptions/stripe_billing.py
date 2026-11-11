@@ -31,7 +31,7 @@ def latest_stripe_subscription(seller):
 @transaction.atomic
 def sync_subscription(subscription_id, *, provider=None, invoice_id=None):
     provider = provider or StripeBillingProvider()
-    remote = provider.call(provider.client.v1.subscriptions.retrieve, subscription_id, {"expand": ["latest_invoice", "items.data.price"]})
+    remote = provider.call(provider.client.v1.subscriptions.retrieve, subscription_id, {"expand": ["latest_invoice", "items.data.price"]}, operation="subscriptions.retrieve")
     initial_id = (remote.get("metadata") or {}).get("marketlift_billing_payment_id")
     initial = Payment.objects.select_related("seller", "seller_plan", "user").filter(pk=initial_id, provider="stripe", purpose="subscription").first() if initial_id else None
     if initial is None:
@@ -53,10 +53,10 @@ def sync_subscription(subscription_id, *, provider=None, invoice_id=None):
         return local
     invoice = remote.get("latest_invoice") or {}
     if not isinstance(invoice, dict):
-        invoice = provider.call(provider.client.v1.invoices.retrieve, invoice)
+        invoice = provider.call(provider.client.v1.invoices.retrieve, invoice, operation="invoices.retrieve")
     if invoice_id and invoice_id != invoice.get("id"):
         # Preserve history for late invoice events without granting stale access.
-        historic = provider.call(provider.client.v1.invoices.retrieve, invoice_id)
+        historic = provider.call(provider.client.v1.invoices.retrieve, invoice_id, operation="invoices.retrieve")
         if historic.get("status") == "paid" and local:
             _record_invoice(initial, local, historic)
     if invoice.get("status") != "paid":
@@ -133,7 +133,7 @@ def change_cancellation(*, seller, cancel):
     if not local:
         raise ValidationError("There is no Stripe subscription to manage.")
     provider = StripeBillingProvider()
-    provider.call(provider.client.v1.subscriptions.update, local.provider_subscription_id, {"cancel_at_period_end": cancel})
+    provider.call(provider.client.v1.subscriptions.update, local.provider_subscription_id, {"cancel_at_period_end": cancel}, operation="subscriptions.update")
     result = sync_subscription(local.provider_subscription_id, provider=provider)
     if result:
         record_audit_event(actor=seller.user, action="subscription.cancel_requested" if cancel else "subscription.cancel_reversed", target=result, target_type="subscription", target_label=f"{seller} · {result.plan.name}", metadata={"at_period_end": cancel})
@@ -165,17 +165,17 @@ def billing_portal(*, seller, plan_id=None, billing_cycle=None):
     features = {"customer_update": {"enabled": True, "allowed_updates": ["email", "address"]}, "invoice_history": {"enabled": True}, "payment_method_update": {"enabled": True}, "subscription_cancel": {"enabled": True, "mode": "at_period_end"}}
     if products:
         features["subscription_update"] = {"enabled": True, "default_allowed_updates": ["price"], "proration_behavior": "always_invoice", "products": products}
-    config = provider.call(provider.client.v1.billing_portal.configurations.create, {"business_profile": {"headline": "Manage your Marketlift seller plan"}, "features": features})
+    config = provider.call(provider.client.v1.billing_portal.configurations.create, {"business_profile": {"headline": "Manage your Marketlift seller plan"}, "features": features}, operation="billing_portal.configurations.create")
     params["configuration"] = config["id"]
     if plan_id:
         target = prices_by_plan.get((plan_id, billing_cycle))
         local = latest_stripe_subscription(seller)
         if not target or not local:
             raise ValidationError("The selected subscription change is unavailable.")
-        remote = provider.call(provider.client.v1.subscriptions.retrieve, local.provider_subscription_id)
+        remote = provider.call(provider.client.v1.subscriptions.retrieve, local.provider_subscription_id, operation="subscriptions.retrieve")
         item = remote["items"]["data"][0]
         params["flow_data"] = {"type": "subscription_update_confirm", "subscription_update_confirm": {"subscription": local.provider_subscription_id, "items": [{"id": item["id"], "price": target, "quantity": 1}]}, "after_completion": {"type": "redirect", "redirect": {"return_url": f"{base}/selling/plan"}}}
-    session = provider.call(provider.client.v1.billing_portal.sessions.create, params)
+    session = provider.call(provider.client.v1.billing_portal.sessions.create, params, operation="billing_portal.sessions.create")
     return session["url"]
 
 
