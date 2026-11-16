@@ -541,6 +541,8 @@ PAYSTACK_CALLBACK_URL = os.getenv("PAYSTACK_CALLBACK_URL", "").strip()
 
 # Production/security controls.
 GOOGLE_OAUTH_CLIENT_ID = env_text("GOOGLE_OAUTH_CLIENT_ID")
+# Native presenters are separate Android OAuth clients in the same Google project.
+GOOGLE_OAUTH_ANDROID_CLIENT_IDS = env_list("GOOGLE_OAUTH_ANDROID_CLIENT_IDS")
 GOOGLE_OAUTH_CLIENT_SECRET = env_text("GOOGLE_OAUTH_CLIENT_SECRET")
 # Explicit callback prevents a request Host header selecting the OAuth redirect.
 GOOGLE_OAUTH_REDIRECT_URI = env_text("GOOGLE_OAUTH_REDIRECT_URI")
