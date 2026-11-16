@@ -1,5 +1,6 @@
 from django.urls import path
 from accounts.export import AccountActivityExportView
+from .google_native_views import GoogleNativeView
 from .google_views import (
     GoogleCallbackView,
     GooglePendingView,
@@ -24,6 +25,7 @@ from .views import (
 )
 
 urlpatterns = [
+    path("google/native/", GoogleNativeView.as_view(), name="auth-google-native"),
     path("google/", GoogleStatusView.as_view(), name="auth-google-status"),
     path("google/start/", GoogleStartView.as_view(), name="auth-google-start"),
     path("google/pending/", GooglePendingView.as_view(), name="auth-google-pending"),
