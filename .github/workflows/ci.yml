@@ -1,7 +1,6 @@
 name: CI
 
 on:
-  # Do not run unreviewed feature-branch pushes on a persistent server.
   push:
     branches: [dev, master]
   pull_request:
@@ -12,28 +11,47 @@ permissions:
 
 concurrency:
   group: marketlift-backend-ci-${{ github.ref }}
-  # New PR commits supersede older in-progress tests on the shared runner.
   # Never cancel a production/development branch push mid-deployment.
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   verify:
-    # On the shared VPS, only repo-local PRs authored by the owner are trusted.
     # Fork PRs / external authors must use disposable infrastructure instead.
     if: >-
       github.event_name != 'pull_request' ||
       (github.event.pull_request.head.repo.full_name == github.repository &&
        github.event.pull_request.user.login == 'quarj0')
-    runs-on: [self-hosted, linux, x64, marketlift-backend-ci]
+    runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
       CI: "true"
+      DATABASE_URL: postgresql://marketlift_ci:marketlift_ci@127.0.0.1:55433/marketlift_ci
+      REDIS_URL: redis://127.0.0.1:6379/0
       EMAIL_BACKEND: django.core.mail.backends.locmem.EmailBackend
       MARKETLIFT_PAYMENTS_ENABLED: "false"
       MARKETLIFT_COMMERCE_ENABLED: "false"
       MARKETLIFT_GH_COMMERCE_ENABLED: "false"
       MARKETLIFT_GH_IDENTITY_LIVE_ENABLED: "false"
       MARKETLIFT_CPF_VERIFICATION_ENABLED: "false"
+    services:
+      postgres:
+        image: postgis/postgis:18-3.7-alpine
+        env:
+          POSTGRES_DB: marketlift_ci
+          POSTGRES_USER: marketlift_ci
+          POSTGRES_PASSWORD: marketlift_ci
+        ports:
+          - 55433:5432
+        options: >-
+          --health-cmd "pg_isready -U marketlift_ci -d marketlift_ci"
+          --health-interval 5s --health-timeout 5s --health-retries 15
+      redis:
+        image: redis:8-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s --health-timeout 5s --health-retries 15
     steps:
       - name: Checkout without persistent repository credentials
         uses: actions/checkout@v4
@@ -42,22 +60,14 @@ jobs:
       - uses: astral-sh/setup-uv@v6
         with:
           enable-cache: true
-      - name: Verify isolation and available GeoDjango libraries
-        shell: bash
+      - name: Install GeoDjango system libraries
         run: |
-          set -euo pipefail
-          test ! -r /var/run/docker.sock
-          test -r "$HOME/.config/marketlift-ci/services.env"
-          command -v gdal-config
-          command -v geos-config
-          gdal-config --version
+          sudo apt-get update
+          sudo apt-get install -y binutils gdal-bin libgdal-dev libgeos-dev libpq-dev
       - name: Django checks, migrations and tests against isolated CI services
         shell: bash
         run: |
           set -euo pipefail
-          set -a
-          source "$HOME/.config/marketlift-ci/services.env"
-          set +a
           # --noinput may delete a stale Django test DB left by a canceled
           # job. Fail closed unless this is EXACTLY our CI-only loopback DB.
           python3 - <<'PY'
@@ -94,7 +104,7 @@ jobs:
     name: Queue Coolify production deployment
     needs: verify
     if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/master' }}
-    runs-on: [self-hosted, linux, x64, marketlift-backend-ci]
+    runs-on: ubuntu-latest
     environment: production
     concurrency:
       group: marketlift-api-production
@@ -120,7 +130,6 @@ jobs:
           done
 
           # Persist neither deployment keys nor known-host files in the
-          # self-hosted runner's home between jobs.
           ssh_dir="$(mktemp -d "${RUNNER_TEMP:-/tmp}/marketlift-deploy-XXXXXX")"
           trap 'rm -rf "$ssh_dir"' EXIT
           printf '%s\n' "$CONTABO_SSH_PRIVATE_KEY" > "$ssh_dir/key"
@@ -153,7 +162,7 @@ jobs:
     name: Queue Coolify development deployment
     needs: verify
     if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/dev' }}
-    runs-on: [self-hosted, linux, x64, marketlift-backend-ci]
+    runs-on: ubuntu-latest
     environment: development
     concurrency:
       group: marketlift-api-development
