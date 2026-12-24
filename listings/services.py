@@ -800,11 +800,18 @@ def update_listing(
     return listing
 
 
+def active_listing_quota_queryset(seller):
+    """Count only listings that still occupy a seller's active plan slots."""
+    return seller.listings.filter(
+        status__in=ACTIVE_LIMIT_STATUSES, seller_deleted_at__isnull=True
+    )
+
+
 def enforce_listing_limit(seller, *, excluding_listing=None):
     plan = get_effective_plan(seller)
     if not plan:
         raise ValidationError("Seller plans have not been configured.")
-    query = seller.listings.filter(status__in=ACTIVE_LIMIT_STATUSES)
+    query = active_listing_quota_queryset(seller)
     if excluding_listing is not None:
         query = query.exclude(pk=excluding_listing.pk)
     if query.count() >= plan.listing_limit:
