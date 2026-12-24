@@ -102,3 +102,26 @@ def models_q_expires(now, fallback_cutoff):
     return Q(expires_at__lte=now) | Q(
         expires_at__isnull=True, published_at__lte=fallback_cutoff
     )
+
+@shared_task(ignore_result=True, soft_time_limit=35, time_limit=40)
+def translate_public_listings():
+    from .translation_provider import configured_provider, ENGINE_REVISION
+    from .translation_worker import process_one
+
+    provider = configured_provider()
+    if provider is None:
+        return
+    for _ in range(4):
+        if not process_one(
+            enabled=True,
+            engine_revision=ENGINE_REVISION,
+            daily_cap=settings.MARKETLIFT_TRANSLATION_DAILY_UNITS,
+            provider=provider,
+        ):
+            break
+
+
+@shared_task(ignore_result=True)
+def purge_private_listing_translations():
+    from .translation_store import purge_nonpublic
+    purge_nonpublic(limit=100)
