@@ -124,6 +124,7 @@ class SellerQuery:
     def my_selling_dashboard(self, info: strawberry.Info) -> SellingDashboardType:
         seller = require_seller(info)
         from listings.models import Listing
+        from listings.services import active_listing_quota_queryset
         from messaging.models import Conversation
 
         listings = seller.listings.filter(seller_deleted_at__isnull=True)
@@ -133,13 +134,7 @@ class SellerQuery:
         views = listings.aggregate(total=Sum("views"))["total"] or 0
         messages = Conversation.objects.filter(seller=seller).count()
         plan = get_effective_plan(seller)
-        used = listings.filter(
-            status__in=(
-                Listing.Status.PUBLISHED,
-                Listing.Status.PAUSED,
-                Listing.Status.UNDER_REVIEW,
-            )
-        ).count()
+        used = active_listing_quota_queryset(seller).count()
         recent_qs = listings.annotate(
             inquiries=Count("conversations", distinct=True)
         ).order_by("-created_at")[:5]

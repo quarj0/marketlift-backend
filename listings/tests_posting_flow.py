@@ -125,6 +125,57 @@ class ListingPostingFlowTests(TestCase):
         self.assertTrue(result.json()["data"]["deleteMyListing"])
         self.assertIsNotNone(Listing.objects.get(pk=value["id"]).seller_deleted_at)
 
+    def test_deleted_listings_release_active_slots_for_repeated_posting(self):
+        # These are real published rows, retained for audit after seller deletion.
+        for _ in range(5):
+            published = self.post(self.service, [])
+            deleted = self.http.post(
+                "/graphql/",
+                {
+                    "query": "mutation Delete($id:ID!){deleteMyListing(listingId:$id)}",
+                    "variables": {"id": published["id"]},
+                },
+                content_type="application/json",
+                HTTP_X_CSRFTOKEN=self.csrf,
+            )
+            self.assertNotIn("errors", deleted.json(), deleted.json())
+            self.assertTrue(deleted.json()["data"]["deleteMyListing"])
+        self.assertEqual(
+            self.seller.listings.filter(seller_deleted_at__isnull=False).count(), 5
+        )
+        self.assertFalse(
+            self.seller.listings.filter(seller_deleted_at__isnull=True).exists()
+        )
+        first = self.post(self.service, [])
+        second = self.post(self.service, [])
+        self.assertNotEqual(first["id"], second["id"])
+        self.assertEqual(
+            self.seller.listings.filter(
+                status=Listing.Status.PUBLISHED, seller_deleted_at__isnull=True
+            ).count(), 2
+        )
+
+    def test_dashboard_usage_matches_publish_quota_statuses(self):
+        first = self.post(self.service, [])
+        second = self.post(self.service, [])
+        third = self.post(self.service, [])
+        Listing.objects.filter(pk=first["id"]).update(status=Listing.Status.PAUSED)
+        Listing.objects.filter(pk=second["id"]).update(status=Listing.Status.UNDER_REVIEW)
+        Listing.objects.filter(pk=third["id"]).update(
+            status=Listing.Status.UNDER_REVIEW, seller_deleted_at=timezone.now()
+        )
+        result = self.http.post(
+            "/graphql/",
+            {"query": "query { mySellingDashboard { active plan { used limit } } }"},
+            content_type="application/json",
+            HTTP_X_CSRFTOKEN=self.csrf,
+        )
+        self.assertNotIn("errors", result.json(), result.json())
+        self.assertEqual(
+            result.json()["data"]["mySellingDashboard"]["plan"],
+            {"used": 1, "limit": 5},
+        )
+
     def test_goods_can_be_published_after_three_real_image_uploads_are_completed(self):
         photos = []
         for color, seed in (("red", 1), ("green", 2), ("blue", 3)):
