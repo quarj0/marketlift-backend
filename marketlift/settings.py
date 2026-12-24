@@ -817,3 +817,23 @@ initialize_sentry(
     environment=env_text("SENTRY_ENVIRONMENT", MARKETLIFT_ENV),
     release=env_text("SENTRY_RELEASE"),
 )
+
+# Translation is display-only; credentials do not commission provider usage.
+# Confirm a dedicated Workers Free account (no AI Gateway paid credits or
+# automatic paid upgrade) externally before setting the explicit attestation.
+MARKETLIFT_TRANSLATION_FREE_ACCOUNT_CONFIRMED = env_bool(
+    "MARKETLIFT_TRANSLATION_FREE_ACCOUNT_CONFIRMED", False
+)
+MARKETLIFT_TRANSLATION_ACCOUNT_ID = os.getenv("MARKETLIFT_TRANSLATION_ACCOUNT_ID", "").strip()
+MARKETLIFT_TRANSLATION_API_TOKEN = os.getenv("MARKETLIFT_TRANSLATION_API_TOKEN", "").strip()
+MARKETLIFT_TRANSLATION_DAILY_UNITS = int(os.getenv("MARKETLIFT_TRANSLATION_DAILY_UNITS", "8000"))
+CELERY_BEAT_SCHEDULE["translate-public-listings"] = {
+    "task": "listings.tasks.translate_public_listings",
+    "schedule": 4.0,
+    "options": {"expires": 4.0},
+}
+CELERY_BEAT_SCHEDULE["purge-private-listing-translations"] = {
+    "task": "listings.tasks.purge_private_listing_translations",
+    "schedule": 60.0,
+    "options": {"expires": 60.0},
+}

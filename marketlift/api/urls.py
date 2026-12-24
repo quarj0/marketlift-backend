@@ -1,12 +1,14 @@
 from django.urls import include, path
 
 from notifications.views import marketing_unsubscribe
+from listings.translation_api import PublicListingTranslationsView
 
 from .sitemaps import SitemapView
 from .telemetry import WebVitalsView
 from .views import health, maintenance_status, market_profile, readiness
 
 urlpatterns = [
+    path("listing-translations/", PublicListingTranslationsView.as_view(), name="public-listing-translations"),
     path("notifications/unsubscribe/<str:token>/", marketing_unsubscribe, name="marketlift-marketing-unsubscribe"),
     path("telemetry/web-vitals/", WebVitalsView.as_view(), name="web-vitals"),
     path("sitemap/", SitemapView.as_view(), name="sitemap-data"),

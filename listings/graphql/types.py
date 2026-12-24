@@ -35,6 +35,7 @@ class ListingType:
     seller_deleted_at: datetime | None
     distance_km: float | None = None
     report_count: int | None = None
+    translation_revision: str | None = None
 
 
 @strawberry.type

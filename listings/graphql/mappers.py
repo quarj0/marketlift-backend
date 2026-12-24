@@ -5,6 +5,7 @@ from promotions.models import PromotionProduct
 from sellers.graphql.mappers import seller_to_type
 from listings.querysets import with_listing_card_data
 from .types import ListingType
+from listings.translation_policy import display_revision
 
 
 def active_promotion_codes(listing) -> set[str]:
@@ -73,4 +74,5 @@ def listing_to_type(listing) -> ListingType:
         seller_deleted_at=listing.seller_deleted_at,
         distance_km=getattr(listing, "search_distance_km", None),
         report_count=getattr(listing, "_admin_report_count", None),
+        translation_revision=display_revision(listing.title, listing.description),
     )

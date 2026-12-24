@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from django.utils import timezone
 
+from listings.translation_policy import display_revision
+
 
 def _promotion_codes(listing) -> set[str]:
     now = timezone.now()
@@ -33,6 +35,7 @@ def serialize_search_listing(listing) -> dict:
         "slug": listing.slug,
         "title": listing.title,
         "description": (listing.description or "")[:500],
+        "translationRevision": display_revision(listing.title, listing.description),
         "price": float(listing.price) if listing.price is not None else None,
         "category": listing.category_slug,
         "categoryName": listing.category_name,

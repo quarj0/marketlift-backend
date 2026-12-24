@@ -142,6 +142,7 @@ class Listing(UUIDTimeStampedModel):
             self.slug = f"{base}-{str(self.id).split('-')[0]}"
 
         update_fields = kwargs.get("update_fields")
+        was_adding = self._state.adding
         super().save(*args, **kwargs)
 
         searchable_fields = {
@@ -163,6 +164,12 @@ class Listing(UUIDTimeStampedModel):
 
             listing_id = self.pk
             transaction.on_commit(lambda: rebuild_listing_search_document(listing_id))
+        translation_fields = {"title", "description", "status", "seller_deleted_at", "category", "category_id"}
+        if not was_adding and (update_fields is None or translation_fields.intersection(update_fields)):
+            from .translation_store import invalidate_listing_translations
+            listing_id = self.pk
+            transaction.on_commit(lambda: invalidate_listing_translations(listing_id), robust=True)
+
 
     @property
     def category_slug(self) -> str:
@@ -350,3 +357,7 @@ class RecentlyViewedListing(UUIDTimeStampedModel):
                 fields=("user", "-updated_at"), name="listings_recent_user_idx"
             )
         ]
+
+
+# Register additive display-cache/budget models with the listings app.
+from .translation_models import ListingDisplayTranslation, ListingTranslationBudget  # noqa: E402,F401
