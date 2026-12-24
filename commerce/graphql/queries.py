@@ -9,6 +9,7 @@ from listings.models import Listing
 from marketlift.graphql.auth import require_seller, require_staff, require_user
 from marketlift.graphql.errors import domain_error, not_found_error, validation_error
 
+from commerce.graphql.category_lookup import get_commerce_category
 from commerce.models import (
     DeliveryRider,
     Dispute,
@@ -198,7 +199,7 @@ class CommerceQuery:
         self, info: strawberry.Info, category_id: str
     ) -> CategoryCommercePolicyType:
         try:
-            category = Category.objects.select_related("parent").get(slug=category_id)
+            category = get_commerce_category(category_id, select_parent=True)
         except Category.DoesNotExist as exc:
             raise not_found_error("Category", code="CATEGORY_NOT_FOUND") from exc
         resolved = resolve_category_policy(category)

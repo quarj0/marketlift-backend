@@ -16,6 +16,7 @@ from marketlift.graphql.auth import (
 from marketlift.graphql.errors import domain_error, not_found_error, validation_error
 
 from commerce.delivery_guards import buyer_confirm_non_local_delivery
+from commerce.graphql.category_lookup import get_commerce_category
 from commerce.models import CommercePayment, Dispute, Order, Settlement
 from commerce.providers.base import CommerceProviderError
 from commerce.services import (
@@ -372,7 +373,7 @@ class CommerceMutation:
     ) -> CategoryCommercePolicyType:
         require_staff(info, roles={User.AdminRole.ADMIN})
         try:
-            category = Category.objects.get(slug=category_id)
+            category = get_commerce_category(category_id)
         except Category.DoesNotExist as exc:
             raise not_found_error("Category", code="CATEGORY_NOT_FOUND") from exc
         try:
