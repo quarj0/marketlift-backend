@@ -155,6 +155,21 @@ class CommerceServiceTests(TestCase):
         )
         return order
 
+    def test_public_listing_slug_is_valid_for_checkout_eligibility(self):
+        # Public URLs contain human-readable slugs, not UUID primary keys.
+        # ORM filtering by Q(pk=slug) raises a UUID conversion error.
+        from commerce.graphql.queries import _listing
+
+        resolved = _listing(self.listing.slug)
+        self.assertEqual(resolved.pk, self.listing.pk)
+        self.assertTrue(resolved.commerce_settings.checkout_enabled)
+
+    def test_listing_uuid_still_resolves_for_checkout_eligibility(self):
+        from commerce.graphql.queries import _listing
+
+        resolved = _listing(str(self.listing.pk))
+        self.assertEqual(resolved.pk, self.listing.pk)
+
     def test_listing_checkout_requires_active_policy_and_payment_account(self):
         state = listing_commerce_state(self.listing)
         self.assertTrue(state["checkout_enabled"])
