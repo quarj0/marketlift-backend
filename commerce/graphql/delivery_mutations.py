@@ -14,7 +14,7 @@ from commerce.delivery_services import (
 )
 from commerce.models import DeliveryAssignment, DeliveryRider, Order, Shipment
 
-from .mappers import order_to_type, rider_admin_to_type
+from .mappers import order_to_type, rider_admin_to_type, rider_order_to_type
 from .types import DeliveryRiderAdminType, OrderType
 
 
@@ -109,6 +109,7 @@ class DeliveryMutation:
         info: strawberry.Info,
         order_id: strawberry.ID,
         rider_id: strawberry.ID,
+        pickup_address: str | None = None,
     ) -> OrderType:
         actor = require_staff(info, roles={User.AdminRole.ADMIN})
         try:
@@ -124,6 +125,7 @@ class DeliveryMutation:
                 order=order,
                 rider=rider,
                 actor=actor,
+                pickup_address=pickup_address,
                 request=request_from_info(info),
             )
         except ValidationError as exc:
@@ -149,11 +151,7 @@ class DeliveryMutation:
             raise validation_error(
                 exc, code="DELIVERY_START_INVALID", status=409
             ) from exc
-        return order_to_type(
-            _response_order(order.pk),
-            buyer_view=False,
-            include_shipping_address=True,
-        )
+        return rider_order_to_type(_response_order(order.pk), rider_user_id=user.pk)
 
     @strawberry.mutation
     def confirm_commerce_rider_delivery_pin(
@@ -174,7 +172,7 @@ class DeliveryMutation:
             raise validation_error(
                 exc, code="DELIVERY_PIN_INVALID", status=409
             ) from exc
-        return order_to_type(_response_order(order.pk), buyer_view=False)
+        return rider_order_to_type(_response_order(order.pk), rider_user_id=user.pk)
 
     @strawberry.mutation
     def admin_override_commerce_delivery(
@@ -191,6 +189,7 @@ class DeliveryMutation:
                 order=order,
                 actor=actor,
                 reason=reason,
+                require_started=True,
                 request=request_from_info(info),
             )
         except ValidationError as exc:

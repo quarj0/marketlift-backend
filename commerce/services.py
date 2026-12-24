@@ -573,6 +573,9 @@ def release_due_settlements(*, seller=None) -> int:
         status=Settlement.Status.HELD,
         release_after__isnull=False,
         release_after__lte=timezone.now(),
+    ).exclude(
+        Q(order__fulfillment_method=Order.FulfillmentMethod.LOCAL_DELIVERY)
+        & ~Q(order__status=Order.Status.DELIVERED)
     )
     if seller is not None:
         qs = qs.filter(seller=seller)

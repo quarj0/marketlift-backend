@@ -178,3 +178,9 @@ def reconcile_pending_commerce_checkouts():
     from commerce.checkout_reconciliation import reconcile_stale_checkouts
 
     return reconcile_stale_checkouts(limit=40)
+
+
+@shared_task
+def purge_expired_delivery_location():
+    from commerce.delivery_operations import purge_delivery_locations
+    return {"purged": purge_delivery_locations()}

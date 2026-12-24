@@ -1,3 +1,5 @@
+import uuid
+
 from django.conf import settings
 from django.db import models
 
@@ -10,7 +12,8 @@ class DeliveryRider(UUIDTimeStampedModel):
         on_delete=models.PROTECT,
         related_name="delivery_rider",
     )
-    active = models.BooleanField(default=True, db_index=True)
+    active = models.BooleanField(default=False, db_index=True)
+    available = models.BooleanField(default=False, db_index=True)
     activated_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         null=True,
@@ -24,6 +27,30 @@ class DeliveryRider(UUIDTimeStampedModel):
 
 
 class DeliveryAssignment(UUIDTimeStampedModel):
+    class State(models.TextChoices):
+        UNASSIGNED = "unassigned", "Unassigned"
+        ASSIGNED = "assigned", "Assigned"
+        ACCEPTED = "accepted", "Accepted"
+        OUT_FOR_DELIVERY = "out_for_delivery", "Out for delivery"
+        EXCEPTION = "exception", "Exception"
+        RETURNED = "returned", "Returned"
+        DECLINED = "declined", "Declined"
+        DELIVERED = "delivered", "Delivered"
+        CANCELLED = "cancelled", "Cancelled"
+
+    dispatch_id = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
+    state = models.CharField(
+        max_length=24, choices=State.choices, default=State.UNASSIGNED, db_index=True
+    )
+    pickup_address = models.CharField(max_length=255, blank=True)
+    accepted_at = models.DateTimeField(null=True, blank=True)
+    started_at = models.DateTimeField(null=True, blank=True)
+    terminal_at = models.DateTimeField(null=True, blank=True)
+    exception_reason = models.CharField(max_length=120, blank=True)
+    latest_latitude = models.FloatField(null=True, blank=True)
+    latest_longitude = models.FloatField(null=True, blank=True)
+    latest_location_at = models.DateTimeField(null=True, blank=True, db_index=True)
+
     class ConfirmationSource(models.TextChoices):
         RIDER_PIN = "rider_pin", "Rider PIN"
         BUYER_CONFIRMATION = "buyer_confirmation", "Buyer confirmation"
@@ -91,6 +118,7 @@ class DeliveryConfirmationAttempt(UUIDTimeStampedModel):
         related_name="+",
     )
     source = models.CharField(max_length=32)
+    request_id = models.UUIDField(null=True, blank=True)
     success = models.BooleanField(default=False, db_index=True)
     reason = models.CharField(max_length=120, blank=True)
     ip_address = models.GenericIPAddressField(null=True, blank=True)
@@ -102,4 +130,27 @@ class DeliveryConfirmationAttempt(UUIDTimeStampedModel):
                 fields=("assignment", "-created_at"),
                 name="delivery_attempt_assign_idx",
             ),
+        ]
+
+
+class DeliveryDispatchHistory(UUIDTimeStampedModel):
+    """Operational history only; deliberately no address, PIN or coordinates."""
+
+    dispatch_id = models.UUIDField(unique=True, editable=False)
+    order = models.ForeignKey("payments.Order", on_delete=models.PROTECT)
+    rider = models.ForeignKey(DeliveryRider, on_delete=models.PROTECT)
+    state = models.CharField(max_length=24, choices=DeliveryAssignment.State.choices)
+    order_status = models.CharField(max_length=24)
+    exception_reason = models.CharField(max_length=120, blank=True)
+    assigned_at = models.DateTimeField(null=True, blank=True)
+    accepted_at = models.DateTimeField(null=True, blank=True)
+    started_at = models.DateTimeField(null=True, blank=True)
+    terminal_at = models.DateTimeField()
+
+    class Meta:
+        ordering = ("-terminal_at", "-dispatch_id")
+        indexes = [
+            models.Index(
+                fields=("rider", "-terminal_at"), name="dispatch_history_rider_idx"
+            )
         ]
