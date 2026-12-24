@@ -438,7 +438,15 @@ class StripeCommerceProvider(CommerceProvider):
         params = {"charge": charge_id}
         if amount_cents is not None:
             params["amount"] = amount_cents
+        # A refund can succeed at Stripe even when the response is lost.
+        # Reuse the same key on retries so the customer cannot be refunded
+        # twice if the DB transaction or network fails after Stripe accepts it.
+        # Distinguish full and partial amounts to avoid key reuse across
+        # different refund requests.
+        refund_target = "full" if amount_cents is None else str(amount_cents)
+        idempotency_key = f"marketlift:refund:{charge_id}:{refund_target}"
         return self._call(
             self.stripe_client.v1.refunds.create,
             params,
+            {"idempotency_key": idempotency_key},
         )
