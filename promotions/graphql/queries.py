@@ -1,6 +1,7 @@
 import strawberry
 from django.core.exceptions import ValidationError
 
+from marketlift.graphql.auth import require_staff
 from marketlift.markets.pricing import promotion_price
 from marketlift.markets.service import active_market_profile, profile_for_country_code
 from promotions.models import PromotionProduct
@@ -36,6 +37,27 @@ class PromotionQuery:
                 )
             )
         return rows
+
+    @strawberry.field
+    def admin_promotion_products(
+        self, info: strawberry.Info
+    ) -> list[PromotionOptionType]:
+        """Admin pricing catalog must include products without a market price.
+
+        The public promotion_options field deliberately filters unpriced products
+        and therefore cannot be reused to bootstrap per-market pricing.
+        """
+        require_staff(info, roles={"admin", "finance"})
+        return [
+            PromotionOptionType(
+                id=product.code,
+                name=product.name,
+                description=product.description,
+                duration_days=product.duration_days,
+                price=float(product.price),
+            )
+            for product in PromotionProduct.objects.all()
+        ]
 
     @strawberry.field
     def my_listing_promotions(
