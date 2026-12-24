@@ -135,7 +135,12 @@ def shipment_to_type(shipment, *, buyer_view: bool = False) -> ShipmentType:
         and shipment.status == "out_for_delivery"
         and shipment.order.status == "out_for_delivery"
         and shipment.delivered_at is None
+        and assignment is not None
+        and assignment.state == "out_for_delivery"
     )
+    if pin_visible:
+        from commerce.delivery_operations import valid_active_order
+        pin_visible = valid_active_order(assignment)
     return ShipmentType(
         status=shipment.status,
         carrier=shipment.carrier or None,

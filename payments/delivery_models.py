@@ -14,6 +14,7 @@ class DeliveryRider(UUIDTimeStampedModel):
     )
     active = models.BooleanField(default=False, db_index=True)
     available = models.BooleanField(default=False, db_index=True)
+    reviewed_at = models.DateTimeField(null=True, blank=True)
     activated_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         null=True,

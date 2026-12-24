@@ -371,10 +371,10 @@ def _record_location(assignment, data, now):
     ):
         raise ValidationError("Provide numeric latitude and longitude.")
     if (
-        not isfinite(latitude)
-        or not isfinite(longitude)
-        or not -90 <= latitude <= 90
+        not -90 <= latitude <= 90
         or not -180 <= longitude <= 180
+        or not isfinite(latitude)
+        or not isfinite(longitude)
     ):
         raise ValidationError("Invalid location coordinates.")
     try:

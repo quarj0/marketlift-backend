@@ -178,11 +178,20 @@ def set_delivery_rider_access(
                 "This rider has an order out for delivery. Confirm delivery or physical return first."
             )
     rider.active = bool(active)
+    rider.reviewed_at = timezone.now()
     if not active:
         rider.available = False
     if active:
         rider.activated_by = actor
-    rider.save(update_fields=("active", "available", "activated_by", "updated_at"))
+    rider.save(
+        update_fields=(
+            "active",
+            "available",
+            "activated_by",
+            "reviewed_at",
+            "updated_at",
+        )
+    )
     record_audit_event(
         actor=actor,
         action="delivery.rider_access_updated",

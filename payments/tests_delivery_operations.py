@@ -110,6 +110,17 @@ class DeliveryOperationsTests(RiderDeliverySecurityTests):
             or any(x["active"] for x in self.api(staff, "admin/riders/")["results"])
         )
         self.api(staff, "assignments/", expected=403)
+        self.api(
+            staff,
+            f"admin/riders/{self.buyer.pk}/activate/",
+            method="post",
+            data={"active": False},
+        )
+        self.assertEqual(self.api(buyer, "me/")["onboarding_status"], "inactive")
+        self.assertEqual(
+            self.api(buyer, "onboarding/", method="post")["onboarding_status"],
+            "inactive",
+        )
 
     def test_csrf_scope_least_privilege_and_legacy_graphql(self):
         order, _, _, dispatch_id = self.prep()
@@ -190,6 +201,13 @@ class DeliveryOperationsTests(RiderDeliverySecurityTests):
         self.mutate(rider, dispatch_id, "location", data=loc)
         self.mutate(
             rider, dispatch_id, "location", data={**loc, "latitude": 95}, expected=409
+        )
+        self.mutate(
+            rider,
+            dispatch_id,
+            "location",
+            data={**loc, "latitude": 10**500},
+            expected=409,
         )
         self.mutate(
             rider,
@@ -324,6 +342,10 @@ class DeliveryOperationsTests(RiderDeliverySecurityTests):
         self.mutate(
             courier, old_dispatch, "exception", data={"reason": "vehicle_problem"}
         )
+        from commerce.graphql.mappers import order_to_type
+
+        order.refresh_from_db()
+        self.assertIsNone(order_to_type(order, buyer_view=True).shipment.delivery_pin)
         # A dispute/refund may happen while physical custody still exists.
         Order.objects.filter(pk=order.pk).update(status=Order.Status.DISPUTED)
         Settlement.objects.filter(order=order).update(

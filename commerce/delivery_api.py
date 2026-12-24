@@ -169,14 +169,12 @@ def page(request, qs, mapper):
 
 
 def rider_projection(rider, *, admin=False):
+    effective_active = bool(
+        rider and rider.active and rider.user.is_active and not rider.user.suspended_at
+    )
     result = {
         "id": str(rider.id) if rider else None,
-        "active": bool(
-            rider
-            and rider.active
-            and rider.user.is_active
-            and not rider.user.suspended_at
-        ),
+        "active": effective_active,
         "available": bool(
             rider
             and rider.active
@@ -189,8 +187,12 @@ def rider_projection(rider, *, admin=False):
             if rider is None
             else (
                 "active"
-                if rider.active
-                else "inactive" if rider.activated_by_id else "pending"
+                if effective_active
+                else (
+                    "inactive"
+                    if rider.activated_by_id or rider.reviewed_at or rider.active
+                    else "pending"
+                )
             )
         ),
     }
