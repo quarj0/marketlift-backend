@@ -6,6 +6,7 @@ from django.utils import timezone
 
 from audit.services import record_audit_event
 from notifications.services import create_notification
+from sellers.models import SellerProfile
 from .models import SellerPlan, SellerSubscription
 
 
@@ -21,11 +22,24 @@ def expire_due_subscriptions(*, seller=None):
     return qs.update(status=SellerSubscription.Status.EXPIRED)
 
 
+def lock_seller_entitlements(seller_id):
+    """Serialize quota consumption and billing changes in an enclosing transaction.
+
+    Free sellers have no subscription row, so the seller row is the stable lock
+    for every plan. NO KEY UPDATE allows unrelated foreign-key references.
+    """
+    return SellerProfile.objects.select_for_update(no_key=True).get(pk=seller_id)
+
+
 @transaction.atomic
 def get_active_subscription(seller):
+    # Billing mutations already lock the seller before changing subscriptions.
+    # Use the same order for entitlement reads/promotion debits/publications, and
+    # lock only this seller's subscription (not the shared plan or joined user).
+    lock_seller_entitlements(seller.pk)
     expire_due_subscriptions(seller=seller)
     subscription = (
-        SellerSubscription.objects.select_for_update().select_related("plan", "seller", "seller__user")
+        SellerSubscription.objects.select_for_update(of=("self",)).select_related("plan", "seller", "seller__user")
         .filter(
             Q(status=SellerSubscription.Status.ACTIVE) | Q(status=SellerSubscription.Status.PAST_DUE, current_period_end__gt=timezone.now()),
             seller=seller

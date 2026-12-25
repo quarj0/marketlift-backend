@@ -14,7 +14,7 @@ from django.utils import timezone
 
 from categories.models import Category, CategoryField, CategoryFieldOptionDependency
 from categories.options import VEHICLE_CATEGORY_SLUGS
-from subscriptions.services import get_effective_plan
+from subscriptions.services import get_effective_plan, lock_seller_entitlements
 from uploads.models import UploadAsset
 from uploads.services import claim_upload, retire_upload
 from marketlift.location.tokens import decode_location_token
@@ -823,6 +823,20 @@ def enforce_listing_limit(seller, *, excluding_listing=None):
 
 @transaction.atomic
 def publish_listing(listing: Listing):
+    # Keep the quota check and the state transition serialized for this one
+    # seller, including Free sellers who have no paid subscription row. Re-read
+    # the exact owned listing after waiting, so repeated publication remains
+    # idempotent and a concurrent deletion cannot be resurrected.
+    seller = lock_seller_entitlements(listing.seller_id)
+    try:
+        listing.refresh_from_db(
+            from_queryset=Listing.objects.select_for_update(of=("self",)).filter(
+                seller_id=seller.pk,
+            )
+        )
+    except Listing.DoesNotExist as exc:
+        raise ValidationError("The listing is unavailable.") from exc
+    listing.seller = seller
     if listing.seller_deleted_at is not None:
         raise ValidationError("A deleted listing cannot be published.")
     if listing.seller.is_suspended:

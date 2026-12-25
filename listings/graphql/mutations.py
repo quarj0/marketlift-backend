@@ -21,6 +21,7 @@ from marketlift.graphql.auth import (
     require_user,
 )
 from marketlift.graphql.errors import forbidden_error, not_found_error, validation_error
+from subscriptions.services import lock_seller_entitlements
 from uploads.models import UploadAsset
 from uploads.services import delete_unattached_uploads
 from .inputs import ListingInput
@@ -109,6 +110,9 @@ class ListingMutation:
         seller = require_seller(info)
         try:
             with transaction.atomic():
+                # Match the publication/subscription lock order before creating
+                # a draft or claiming uploads, not after foreign-key writes.
+                seller = lock_seller_entitlements(seller.pk)
                 category = Category.objects.prefetch_related("fields__options").get(
                     slug=input.category_id
                 )
