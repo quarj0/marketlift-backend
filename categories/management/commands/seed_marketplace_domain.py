@@ -140,7 +140,9 @@ class Command(BaseCommand):
 
     def _seed_plans(self, plans_data):
         for index, item in enumerate(plans_data):
-            SellerPlan.objects.update_or_create(
+            # Existing plans are admin-managed commercial configuration.
+            # Bundled entitlement revisions use explicit data migrations.
+            SellerPlan.objects.get_or_create(
                 code=item["code"],
                 defaults={
                     "name": item["name"],

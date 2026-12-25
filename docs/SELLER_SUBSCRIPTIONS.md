@@ -155,3 +155,26 @@ creates a customer or checkout while checking status. No match remains pending.
 Signed async checkout failure events mark the payment failed after reconciliation;
 a stale failure cannot override a currently paid provider snapshot. Terminal
 payments cannot be reopened by a later pending snapshot.
+
+### Increased active listing allowances
+
+The standard Marketlift plans permit 15 Free, 50 Basic, 200 Pro and 600 Business
+active listings. Existing monthly/yearly prices, market-specific prices,
+promotion allocations, subscription periods and payment configuration are
+unchanged. A seller's effective plan remains authoritative; deleted listings no
+longer occupy a slot. Paid subscriptions receive the new allowance without a
+new checkout or renewal.
+
+The release migration `subscriptions.0005_raise_listing_allowances` raises the
+four standard catalog allowances in place, preserves higher explicitly granted
+limits, updates exact quota labels and records a system audit event for changes.
+It does not remove any listing or lower a granted allowance on rollback. A fresh
+`seed_marketplace_domain` creates missing plans with the new allowances and never
+resets an existing seller plan's commercial configuration. Do not run the broad
+seed command as a substitute for applying the migration to a deployed database.
+
+Public seller storefronts may use the existing scoped GraphQL listings query
+with bounded pages of up to 100 and newest sorting, which orders by timestamp
+and ID. A 600-listing catalogue therefore fits in six 100-item pages rather
+than changing the global response limit. The backend filters drafts, deleted
+listings, inactive categories and suspended sellers from public results.

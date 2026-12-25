@@ -10,7 +10,7 @@ class SellerPlan(UUIDTimeStampedModel):
     stripe_product_id = models.CharField(max_length=120, blank=True)
     monthly_price = models.DecimalField(max_digits=12, decimal_places=2, default=0)
     yearly_price = models.DecimalField(max_digits=12, decimal_places=2, default=0)
-    listing_limit = models.PositiveIntegerField(default=5)
+    listing_limit = models.PositiveIntegerField(default=15)
     promotion_credits = models.PositiveIntegerField(default=0)
     features = models.JSONField(default=list, blank=True)
     visibility_weight = models.DecimalField(max_digits=5, decimal_places=2, default=1)
