@@ -16,6 +16,7 @@ urlpatterns = [
     path("health/maintenance/", maintenance_status, name="maintenance-status"),
     path("market/", market_profile, name="market-profile"),
     path("ready/", readiness, name="readiness"),
+    path("delivery/", include("commerce.delivery_api")),
     path("auth/", include("marketlift.api.auth.urls")),
     path("search/", include("marketlift.api.search.urls")),
     path("locations/", include("marketlift.api.locations.urls")),

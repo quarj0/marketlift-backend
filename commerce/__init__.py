@@ -54,6 +54,11 @@ if hasattr(settings, "CELERY_BEAT_SCHEDULE"):
         },
     )
 
+if hasattr(settings, "CELERY_BEAT_SCHEDULE"):
+    settings.CELERY_BEAT_SCHEDULE.setdefault(
+        "purge-delivery-location", {"task": "payments.tasks.purge_expired_delivery_location", "schedule": 60.0},
+    )
+
 from . import services as _services  # noqa: E402
 from . import review_fixes as _review_fixes  # noqa: E402
 from . import checkout_reliability as _checkout_reliability  # noqa: E402

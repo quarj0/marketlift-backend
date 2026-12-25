@@ -135,7 +135,12 @@ def shipment_to_type(shipment, *, buyer_view: bool = False) -> ShipmentType:
         and shipment.status == "out_for_delivery"
         and shipment.order.status == "out_for_delivery"
         and shipment.delivered_at is None
+        and assignment is not None
+        and assignment.state == "out_for_delivery"
     )
+    if pin_visible:
+        from commerce.delivery_operations import valid_active_order
+        pin_visible = valid_active_order(assignment)
     return ShipmentType(
         status=shipment.status,
         carrier=shipment.carrier or None,
@@ -219,3 +224,25 @@ def dispute_to_type(dispute) -> DisputeType:
         status=dispute.status,
         created_at=dispute.created_at,
     )
+
+
+def rider_order_to_type(order, *, rider_user_id=None):
+    # Legacy GraphQL clients still request the broad non-null OrderType. Keep
+    # its structure but replace all finance/identity-only values with neutral
+    # sentinels and strip payment/settlement objects. Courier API v1 provides a
+    # dedicated projection without such fields at all.
+    from commerce.delivery_operations import safe_shipping_address, valid_active_order
+    result = order_to_type(order, buyer_view=False, include_shipping_address=False)
+    assignment = order.shipment.delivery_assignment
+    active = valid_active_order(assignment) and (rider_user_id is None or (assignment.rider_id and assignment.rider.user_id == rider_user_id))
+    result.shipping_address = safe_shipping_address(order) if active else {}
+    result.listing_snapshot = {"title": str((order.listing_snapshot or {}).get("title", ""))}
+    result.payment = result.settlement = None
+    result.buyer_id = result.seller_id = result.listing_id = ""
+    result.unit_price_cents = result.subtotal_cents = result.shipping_amount_cents = 0
+    result.marketplace_fee_cents = result.seller_proceeds_cents = result.total_cents = 0
+    result.currency = ""
+    if result.shipment:
+        result.shipment.rider = None
+        result.shipment.carrier = result.shipment.tracking_code = None
+    return result

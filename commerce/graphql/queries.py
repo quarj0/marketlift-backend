@@ -36,6 +36,7 @@ from .mappers import (
     order_to_type,
     payment_account_to_type,
     rider_admin_to_type,
+    rider_order_to_type,
     rider_summary_to_type,
     wallet_to_type,
 )
@@ -348,17 +349,14 @@ class CommerceQuery:
                 fulfillment_method=Order.FulfillmentMethod.LOCAL_DELIVERY,
                 status__in=RIDER_ACTIVE_ORDER_STATES,
                 shipment__delivery_assignment__rider=rider,
+                shipment__delivery_assignment__state__in=["assigned", "accepted", "out_for_delivery", "exception"],
             ),
             offset=offset,
             limit=limit,
             max_limit=100,
         )
         return [
-            order_to_type(
-                order,
-                buyer_view=False,
-                include_shipping_address=True,
-            )
+            rider_order_to_type(order, rider_user_id=user.pk)
             for order in orders
         ]
 
