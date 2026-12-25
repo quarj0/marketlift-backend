@@ -14,6 +14,7 @@ from listings.models import Listing
 from marketlift.location.contracts import LocationCandidate
 from marketlift.location.tokens import encode_location_token
 from sellers.models import SellerProfile
+from subscriptions.models import SellerPlan, SellerSubscription
 from uploads.models import UploadAsset
 from uploads.services import complete_upload, prepare_upload, store_proxy_upload
 from uploads.tests import LOCAL_UPLOAD_SETTINGS
@@ -78,8 +79,8 @@ class ListingPostingFlowTests(TestCase):
             )
         )
 
-    def post(self, category, photos, *, attributes=None, condition=""):
-        result = self.http.post(
+    def post_response(self, category, photos, *, attributes=None, condition=""):
+        return self.http.post(
             "/graphql/",
             {
                 "query": "mutation Post($input:ListingInput!){createAndPublishListing(input:$input){id title status images}}",
@@ -102,6 +103,11 @@ class ListingPostingFlowTests(TestCase):
             },
             content_type="application/json",
             HTTP_X_CSRFTOKEN=self.csrf,
+        )
+
+    def post(self, category, photos, *, attributes=None, condition=""):
+        result = self.post_response(
+            category, photos, attributes=attributes, condition=condition,
         )
         self.assertEqual(result.status_code, 200)
         self.assertNotIn("errors", result.json(), result.json())
@@ -127,7 +133,7 @@ class ListingPostingFlowTests(TestCase):
 
     def test_deleted_listings_release_active_slots_for_repeated_posting(self):
         # These are real published rows, retained for audit after seller deletion.
-        for _ in range(5):
+        for _ in range(15):
             published = self.post(self.service, [])
             deleted = self.http.post(
                 "/graphql/",
@@ -141,7 +147,7 @@ class ListingPostingFlowTests(TestCase):
             self.assertNotIn("errors", deleted.json(), deleted.json())
             self.assertTrue(deleted.json()["data"]["deleteMyListing"])
         self.assertEqual(
-            self.seller.listings.filter(seller_deleted_at__isnull=False).count(), 5
+            self.seller.listings.filter(seller_deleted_at__isnull=False).count(), 15
         )
         self.assertFalse(
             self.seller.listings.filter(seller_deleted_at__isnull=True).exists()
@@ -154,6 +160,60 @@ class ListingPostingFlowTests(TestCase):
                 status=Listing.Status.PUBLISHED, seller_deleted_at__isnull=True
             ).count(), 2
         )
+
+    def test_each_plan_enforces_exact_publication_boundary_and_releases_deleted_slot(self):
+        for code, limit in (("free", 15), ("basic", 50), ("pro", 200), ("business", 600)):
+            with self.subTest(plan=code):
+                if code != "free":
+                    SellerSubscription.objects.update_or_create(
+                        seller=self.seller,
+                        status=SellerSubscription.Status.ACTIVE,
+                        defaults={"plan": SellerPlan.objects.get(code=code)},
+                    )
+                # Existing active inventory; reserve the final slot for the real
+                # posting mutation and test that overflow rolls back cleanly.
+                already_active = self.seller.listings.filter(
+                    seller_deleted_at__isnull=True,
+                    status=Listing.Status.PUBLISHED,
+                ).count()
+                Listing.objects.bulk_create([
+                    Listing(
+                        seller=self.seller,
+                        category=self.service,
+                        title=f"{code} quota fixture {i}",
+                        slug=f"{code}-quota-fixture-{i}",
+                        description="Existing active quota fixture",
+                        status=Listing.Status.PUBLISHED,
+                    )
+                    for i in range(limit - 1 - already_active)
+                ])
+                last = self.post(self.service, [])
+                before = self.seller.listings.count()
+                denied = self.post_response(self.service, [])
+                self.assertEqual(denied.status_code, 200)
+                self.assertIn("errors", denied.json())
+                # Validation errors must refer to the authoritative current plan.
+                self.assertIn(f"allows {limit} active listings", str(denied.json()))
+                self.assertEqual(self.seller.listings.count(), before)
+
+                deleted = self.http.post(
+                    "/graphql/",
+                    {"query": "mutation Delete($id:ID!){deleteMyListing(listingId:$id)}",
+                     "variables": {"id": last["id"]}},
+                    content_type="application/json",
+                    HTTP_X_CSRFTOKEN=self.csrf,
+                )
+                self.assertNotIn("errors", deleted.json(), deleted.json())
+                self.assertTrue(deleted.json()["data"]["deleteMyListing"])
+                replacement = self.post(self.service, [])
+                self.assertNotEqual(replacement["id"], last["id"])
+                self.assertEqual(
+                    self.seller.listings.filter(
+                        seller_deleted_at__isnull=True,
+                        status=Listing.Status.PUBLISHED,
+                    ).count(),
+                    limit,
+                )
 
     def test_dashboard_usage_matches_publish_quota_statuses(self):
         first = self.post(self.service, [])
@@ -173,7 +233,7 @@ class ListingPostingFlowTests(TestCase):
         self.assertNotIn("errors", result.json(), result.json())
         self.assertEqual(
             result.json()["data"]["mySellingDashboard"]["plan"],
-            {"used": 1, "limit": 5},
+            {"used": 1, "limit": 15},
         )
 
     def test_goods_can_be_published_after_three_real_image_uploads_are_completed(self):

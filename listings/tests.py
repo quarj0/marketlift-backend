@@ -199,13 +199,13 @@ class MarketplaceDomainTests(TestCase):
         self.assertEqual(listing.status, Listing.Status.DRAFT)
 
     def test_free_plan_listing_limit_is_enforced(self):
-        for index in range(5):
+        for index in range(15):
             listing = create_listing(**self.listing_payload(title=f"Phone {index}"))
             publish_listing(listing)
 
-        sixth = create_listing(**self.listing_payload(title="Phone 6"))
-        with self.assertRaises(ValidationError):
-            publish_listing(sixth)
+        overflow = create_listing(**self.listing_payload(title="Phone 16"))
+        with self.assertRaisesMessage(ValidationError, "Free plan allows 15 active listings"):
+            publish_listing(overflow)
 
     def test_rejected_listing_is_final_for_seller_editing(self):
         listing = create_listing(**self.listing_payload())
